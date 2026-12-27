@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Kilobeast</title>
+<meta name="claude:search" content="Kilobeast is a 3D creature-raising game played in the browser. Open any file and a creature living inside it hatches, with a type and a subtype such as Subwoof / Sci-fi; feed it, drill its stats, teach it how to fight, and enter cups from rank E to S, where the higher ranks take the controls away. Sunny low-poly pasture, night arena, manila-folder panels. A monster raising and breeding sim in the spirit of late-1990s console ranch games.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titan+One&family=Figtree:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css"></head>
+<body data-view="title">
+<canvas id="stage" aria-label="The pasture"></canvas>
+<div id="floaters" aria-hidden="true"></div>
+
+<section id="title">
+  <h1>Kilobeast</h1>
+  <p>Something is living in your files. Open one and find out what.</p>
+  <div id="titleActions"></div>
+  <p class="fine" id="titleNote">Files are read on this device and never uploaded.</p>
+</section>
+
+<header id="hud"><div id="when"></div><div id="cash"></div><button id="mute" class="mini" data-do="mute">Sound on</button><button class="mini" data-do="help" id="helpBtn">Help</button></header>
+<main id="panel"><div id="strip"></div><nav id="tabs"></nav><div id="page"></div></main>
+
+<section id="fight" hidden>
+  <div id="bars"></div><div id="feed" aria-live="off"></div><div id="controls"></div>
+</section>
+<div id="modal" hidden><div id="card" role="dialog" aria-modal="true"></div></div>
+<div id="toast" role="status"></div>
+<div id="drop">Drop it. Let's see who lives there.</div>
+<input type="file" id="filePick" hidden>
+<p id="loading">Opening the pasture…</p>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="js/engine.js"></script><script src="js/creature-file.js"></script><script src="js/beasts.js"></script><script src="js/scene.js"></script><script src="js/app.js"></script>
+</body></html>

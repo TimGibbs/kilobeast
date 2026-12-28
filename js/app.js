@@ -224,9 +224,10 @@ async function welcome(b) { // a visitor joins the archive; your own beast carri
 async function fromFile(file, bring) {
   if (busy) return; busy = true;
   try {
+    const no = bring && K.screenFile(file, ['creature']); if (no) { await tell('That is not a creature file', `<p>${esc(no)}</p><p>Someone can make one from the Beast page of their own game.</p>`); return; }
     const n = 131072, a = new Uint8Array(await file.slice(0, n).arrayBuffer()), taken = S ? S.beast : readLocal()?.beast; let host, why = '';
     if (K.isCreatureFile(a)) {
-      try { const o = await K.openCreature(new Uint8Array(await file.arrayBuffer())); host = o.beast; if (K.checkBeast(host).length) why = 'It could not have been raised under the rules. ' + K.checkBeast(host)[0]; } catch (e) { why = e.message; }
+      try { const o = await K.openCreature(a); /* the first part is enough: a real one is far smaller */ host = o.beast; if (K.checkBeast(host).length) why = 'It could not have been raised under the rules. ' + K.checkBeast(host)[0]; } catch (e) { why = e.message; }
       if (bring || taken) { if (why) await tell(host ? `${esc(host.name)} cannot come in` : 'Nobody could be brought in', `<p>${esc(why)}</p>`); else await welcome(host); return; }
       const v = await ask(`<h2>${host ? `${esc(host.name)} is saved in this file` : 'This is a creature file'}</h2><p>${why ? esc(why) : `${K.kindName(host)}, rank ${rankOf(host)}${host.keeper ? ', raised by ' + esc(host.keeper) : ''}. You can bring it into your archive.`} ${why ? 'But a file is still a file.' : 'Or you can ignore all that. A file is still a file.'}</p><div class="row">${why ? '' : `<button class="btn" data-ok="1">Bring ${esc(host.name)} in</button>`}<button class="btn${why ? '' : ' alt'}" data-ok="2">Open it like any other file</button><button class="btn alt" data-ok="">Go back</button></div>`);
       if (!v) return; if (v === '1') { await welcome(host); return; }

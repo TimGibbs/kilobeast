@@ -164,7 +164,7 @@ const PAGES = {
     },
     cups(b) {
         const w = nextCup(), c = cupFor(w), here = w === S.week, max = Math.max(...K.STATS.map(k => Math.max(b.stats[k], ...c.foes.map(f => f.stats[k]))));
-        return `<h2>${c.exam ? 'Rank ' + rankOf(b) + ' exam' : 'Rank ' + rankOf(b) + ' open cup'}</h2>${c.exam ? '' : `<p><b>${K.CUPS[c.format].name}.</b> ${K.CUPS[c.format].text}</p>`}<p>${c.exam ? (b.rank === 5 ? 'Win all three bouts to become root champion.' : `Win all three bouts to reach rank ${K.RANKS[b.rank + 1]}.`) : `Second place, or any two wins, earns ${money(Math.round(K.PRIZE[b.rank] * .45))}.`} First prize ${money(K.PRIZE[b.rank])}. ${K.CONTROL_TEXT[K.CONTROL[b.rank]]}</p>
+        return `<h2>${c.exam ? 'Rank ' + rankOf(b) + ' exam' : 'Rank ' + rankOf(b) + ' open cup'}</h2>${c.exam ? '' : `<p><b>${K.CUPS[c.format].name}.</b> ${K.CUPS[c.format].text}</p>`}<p>${c.exam ? (b.rank === 5 ? 'Win all three bouts to become root champion.' : `Win all three bouts to reach rank ${K.RANKS[b.rank + 1]}.`) : `Second place, or any two wins, earns ${money(Math.round(K.PRIZE[b.rank] * K.RUNNER_UP))}.`} First prize ${money(K.PRIZE[b.rank])}. ${K.CONTROL_TEXT[K.CONTROL[b.rank]]}</p>
     ${here ? '<button class="btn" data-do="cup">Enter now</button>' : `<p class="tip">Starts in ${w - S.week} week${w - S.week === 1 ? '' : 's'}. A cup adds up to 28 fatigue, so arrive rested.</p>`}
     <h3>Who is entering</h3>${c.foes.map(f => { const s = K.STYLES[f.style], best = K.STATS.slice().sort((x, y) => f.stats[y] - f.stats[x]); return `<div class="foe"><img alt="" src="${Stage.portrait(f)}"><div><b>${f.name}</b> (${K.kindName(f)}), kept by ${f.keeper}<p><b>${s[0]}.</b> ${s[1]} ${s[2]}</p><p class="fine">Strong ${K.STAT_INFO[best[0]][0]} (${f.stats[best[0]]}), weak ${K.STAT_INFO[best[5]][0]} (${f.stats[best[5]]})</p></div></div>`; }).join('')}
     <div><h3>${esc(b.name)} against the field</h3><p class="fine">The red mark is the entrants' average.</p></div>${statRows(b, max, k => c.foes.reduce((s, f) => s + f.stats[k], 0) / c.foes.length)}`;
@@ -173,10 +173,10 @@ const PAGES = {
         const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature], all = Array.from({ length: K.techCount(b) }, (_, i) => K.techOf(b, i)), using = K.loadout(b).flat().filter(t => t !== null).map(t => t.i), sub = K.subOf(b), pure = K.isPure(b);
         const move = (t) => {
             const has = b.techs.includes(t.i), can = K.canStudy(b, t.i), on = using.includes(t.i), info = `<span>${K.BANDS[t.band]}, ${t.slot === 'q' ? 'quick' : 'big'}, ${t.kind === 'F' ? 'Force' : 'Logic'}${t.tag ? ', ' + K.TAG_TEXT[t.tag] : ''}</span>`;
-            return has ? act('equip:' + t.i, t.name, info + `<span class="${on ? 'up' : ''}">${on ? 'In use' : 'Known. Tap to use this one'}</span>`, false, '', `aria-pressed="${on}"`) : act('study:' + t.i, t.name, info + `<span>${can ? 'Ready to learn' : 'Needs ' + t.need + ' ' + K.STAT_INFO[t.needStat][0]}</span>`, !can || S.cash < 200);
+            return has ? act('equip:' + t.i, t.name, info + `<span class="${on ? 'up' : ''}">${on ? 'In use' : 'Known. Tap to use this one'}</span>`, false, '', `aria-pressed="${on}"`) : act('study:' + t.i, t.name, info + `<span>${can ? 'Ready to learn' : 'Needs ' + t.need + ' ' + K.STAT_INFO[t.needStat][0]}</span>`, !can || S.cash < K.STUDY_COST);
         };
         return `<div><h3>${K.kindName(b)}</h3><p>Type ${F.name}: ${F.blurb.toLowerCase().replace(/\.$/, '').split('. ')[0]}. ${pure ? 'No subtype, so it starts calmer and grows true to type.' : `Subtype ${K.subName(sub)}: ${K.THEMES[sub] ? K.THEMES[sub].blurb.toLowerCase().replace(/\.$/, '') : K.FAMILIES[sub].blurb.toLowerCase().split('. ')[0].replace(/\.$/, '')}.`}</p></div><p class="fine">${b.parents ? 'Merged from' : 'Found in'} ${esc(b.file)}. ${X.name} strain. Generation ${b.gen}. ${N[0]}: ${N[1]}. ${count(b.wins, 'win')}, ${b.losses} lost, ${b.draws ? `${b.draws} drawn, ` : ''}${count(b.cups, 'cup')}.</p><div><h3>Stats</h3><p class="fine">The letter is how fast it grows, from A down to E. Type counts for two thirds, subtype for one third.</p></div>${statRows(b, Math.max(260, ...Object.values(b.stats)), null, true)}
-    <div><h3>Techniques</h3><p class="fine">A study trip takes 2 weeks and 200 cr, and always works if it meets the requirement. One quick and one big move can be in use at each distance.</p></div>
+    <div><h3>Techniques</h3><p class="fine">A study trip takes ${K.STUDY_WEEKS} weeks and ${K.STUDY_COST} cr, and always works if it meets the requirement. One quick and one big move can be in use at each distance.</p></div>
     <div class="acts">${all.slice(0, 8).map(move).join('')}</div>${pure ? '' : `<div><h3>${K.subName(sub)} moves</h3><p class="fine">From its subtype.</p></div><div class="acts">${all.slice(8).map(move).join('')}</div>`}
     <div class="row"><button class="btn" data-do="share">Save as a creature file</button><button class="btn alt" data-do="retire">Move to the archive</button></div><p class="fine">Send the file to a friend, or enter it in a <a href="../kilobeast-tournament/" target="_blank" rel="noopener">tournament</a>. ${esc(b.name)} stays here too.</p>`;
     },
@@ -222,7 +222,7 @@ const DO = {
     rest() { return week('rest', 1.8, () => 'Slept all week.' + wearNote(K.doRest(S.beast).extra)); },
     lesson(id) { return week('lesson', 2.1, () => { const a = favourites(S.beast), r = K.doLesson(S.beast, id); fresh = changed(a, favourites(S.beast)); sfx.good(); return `Lesson learned: ${K.LESSONS.find(l => l.id === id).name.toLowerCase()}.` + wearNote(r.extra); }); },
     async study(i) { if (busy)
-        return; busy = true; S.cash -= 200; await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}.` + wearNote(r.extra)); await nextWeek(2); busy = false; },
+        return; busy = true; S.cash -= K.STUDY_COST; await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}.` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; },
     equip(i) { K.equip(S.beast, +i); save(); draw(); },
     food(k) { S.food = k; save(); draw(); }, buy(k) { const it = K.ITEMS[k]; if (S.cash < it.cost)
         return; S.cash -= it.cost; S.items[k] = (S.items[k] || 0) + 1; sfx.tap(); save(); draw(); },
@@ -249,7 +249,7 @@ const DO = {
         drawTitle();
     } },
 };
-function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p class="fine">In a bout: left and right arrows move, down covers, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
+function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
 let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
@@ -380,7 +380,7 @@ async function runCup() {
         c = work();
     }
     const top = c.champion === 0, final = c.rounds[c.rounds.length - 1], last = final.list[0], second = !top && !cup.exam && (final.stage === 'knockout' ? last.a === 0 || last.b === 0 : Cup.tableOf(c, 0, c.matches.length)[1].id === 0), good = top || second || wins >= 2;
-    const prize = top ? K.PRIZE[from] : good ? Math.round(K.PRIZE[from] * .45) : wins * 40, [tired, stress] = K.LOAD.cup;
+    const prize = top ? K.PRIZE[from] : good ? Math.round(K.PRIZE[from] * K.RUNNER_UP) : wins * 40, [tired, stress] = K.LOAD.cup;
     S.cash += prize;
     K.tire(b, Math.round(tired * Math.min(1, bouts / 3)), Math.round(stress * Math.min(1, bouts / 3)));
     if (top)
@@ -485,7 +485,7 @@ function drawTitle() {
     const s = S || readLocal(), alive = s && s.beast, merge = s && !alive && s.archive.length > 1;
     $('titleActions').innerHTML = (alive ? `<button class="btn" data-do="cont">Continue with ${esc(alive.name)}</button><button class="btn alt" data-do="fresh">Start over</button>` : `<button class="btn" data-do="pick">Open a file</button>${merge ? '<button class="btn" data-do="mergeUi">Merge two from the archive</button>' : ''}<button class="btn alt" data-do="stray">Find me a stray</button><button class="btn alt" data-do="note">Write a note</button>`);
 }
-const ROOM = 24;
+const ROOM = K.ARCHIVE_ROOM;
 let bringOnly = false;
 /* ---------- creature files: saving, bringing in, sending home ---------- */
 async function share(id) {

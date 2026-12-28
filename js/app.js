@@ -86,7 +86,7 @@ const sfx = { tap: () => tone(520, .05, 'triangle', .05), good: () => [523, 659,
         tone(base * (.7 + r() * .9), .1 + r() * .16, ty, .05, base * (.6 + r() * 1.1), i * .12); } };
 /* ---------- small ui parts ---------- */
 let modalDone = null;
-const modal = (html, side) => { $('card').innerHTML = html; $('modal').hidden = false; $('modal').className = side ? 'side' : ''; $('card').scrollTop = 0; const f = $('card').querySelector('input,[data-ok]'); if (f && !side)
+const modal = (html, side) => { $('card').innerHTML = html; $('modal').hidden = false; $('modal').className = side ? 'aside' : ''; $('card').scrollTop = 0; const f = $('card').querySelector('input,[data-ok]'); if (f && !side)
     f.focus({ preventScroll: true }); };
 // The answer is the data-ok of the button pressed, or what was typed in the box it names. null means they went back.
 const ask = (html, side) => new Promise(res => { modalDone = v => { modalDone = null; $('modal').hidden = true; res(v); }; modal(html, side); });

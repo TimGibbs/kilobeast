@@ -1,4 +1,4 @@
-// The eight kilobeast bodies, built from code: geometry, painted textures and a small animation rig.
+// The kilobeast bodies, built from code: geometry, painted textures and a small animation rig.
 // Every body faces +z and stands on y = 0, roughly 2 units tall.
 (function () {
 'use strict';
@@ -12,7 +12,7 @@ function canvasTex(w, h, draw, rep) {
 }
 const hsl = (h, s, l) => new T.Color().setHSL(((h % 360) + 360) % 360 / 360, s, l);
 const css = c => '#' + c.getHexString();
-const FAMILY_HUE = { dogear: 28, pixmoth: 312, subwoof: 258, reeltail: 158, brackrab: 8, zipodillo: 204, tabulisk: 46, daemote: 186 };
+const FAMILY_HUE = { dogear: 28, pixmoth: 312, subwoof: 258, reeltail: 158, brackrab: 8, zipodillo: 204, tabulisk: 46, daemote: 186, kilokoo: 78 };
 // a theme brings its own paint: hue, saturation, lightness, accent, and how much the accent glows
 const THEME_PAINT = { scifi: [200, .16, .7, [176, 1, .5], .9], spooky: [268, .3, .3, [88, .85, .55], .7], knight: [216, .1, .55, [354, .75, .46], 0], frost: [198, .55, .74, [222, .75, .6], .25], volcanic: [12, .22, .2, [22, 1, .52], 1], pirate: [352, .58, .36, [44, .85, .54], 0] };
 function palette(b) {
@@ -210,10 +210,29 @@ const BUILD = {
   },
 };
 
+// The hidden one: a cuckoo still wearing the egg it was left in, in a nest of scraps from the file's real owner.
+BUILD.kilokoo = (rig, p, b) => {
+  const r = KB.rngFrom(b.seed), down = M(new T.Color(0xffffff), { map: hide(p.main, p.dark, b.seed, 'fur'), roughness: 1 }), belly = M(p.light, { roughness: 1 }), dark = M(p.dark, { roughness: .6 }), beak = M(new T.Color(0xf2a233), { roughness: .4 }), acc = M(p.accent, { emissive: p.accent, emissiveIntensity: .45, roughness: .3 });
+  const speck = canvasTex(256, 128, (g, w, h) => { g.fillStyle = css(p.paper); g.fillRect(0, 0, w, h); for (let i = 0; i < 90; i++) { g.globalAlpha = .35 + r() * .5; g.fillStyle = css(r() < .7 ? p.dark : p.accent); g.beginPath(); g.ellipse(r() * w, r() * h, 1 + r() * 5, 1 + r() * 4, r() * 3, 0, 7); g.fill(); } }), shell = M(new T.Color(0xffffff), { map: speck, roughness: .55, ...DBL });
+  // eggshell with a broken rim: stretch every other rim point up or down
+  const crack = (rad, high, from, to, up) => { const g = new T.SphereGeometry(rad, 22, 10, 0, Math.PI * 2, from, to - from), P = g.attributes.position, n = 23, row = up ? 10 : 0, jag = Array.from({ length: 22 }, (_, i) => (i % 2 ? 1 : -1) * (.05 + r() * .09)); for (let i = 0; i < n; i++) { const k = row * n + i; P.setY(k, P.getY(k) + jag[i % 22]); } g.scale(1, high, 1); g.computeVertexNormals(); return g; };
+  const B = rig.body = grp(rig.root, 0, .98, 0);
+  put(B, BALL, down, 0, .06, 0, [.56, .62, .54]); put(B, BALL, belly, 0, .14, .2, [.38, .42, .38]); put(B, crack(.7, 1.05, Math.PI * .5, Math.PI, false), shell, 0, -.02, 0);
+  for (let i = 0; i < 3; i++) { const a = 1.1 + i * 2, y = -.24 - (i % 2) * .16, q = Math.sqrt(1 - (y / .74) ** 2) * .705; put(B, tube([V(Math.cos(a) * q, y + .14, Math.sin(a) * q), V(Math.cos(a + .14) * q * 1.01, y, Math.sin(a + .14) * q * 1.01), V(Math.cos(a - .04) * q * .97, y - .12, Math.sin(a - .04) * q * .97)], [.012, .02, .008], 8, 5), acc).castShadow = false; } // light in the cracks
+  for (const s of [-1, 1]) { const g = grp(B, s * .27, -.52, .04); put(g, cyl(.055, .05, .42, 8), beak, 0, -.2, 0); for (const t of [-1, 0, 1]) put(g, tube([V(0, -.4, 0), V(t * .1, -.41, .16), V(t * .15, -.43, .28)], [.05, .045, .015], 8, 6), beak); put(g, tube([V(0, -.4, 0), V(0, -.42, -.16)], [.045, .015], 5, 6), beak); rig.legs.push(g); }
+  for (const s of [-1, 1]) { const a = grp(B, s * .5, .28, -.02); for (let i = 0; i < 4; i++) put(a, BALL, [down, dark, down, acc][i], s * (.06 + i * .05), -.12 - i * .1, -.04 - i * .07, [.09, .26 - i * .035, .16 - i * .02], [.35, 0, s * (.5 - i * .06)]); rig.arms.push(a); }
+  const H = rig.head = grp(B, 0, .84, .08); put(H, BALL, down, 0, 0, 0, [.46, .42, .44]); for (const s of [-1, 1]) put(H, BALL, belly, s * .24, -.12, .26, [.17, .13, .14]);
+  put(H, new T.ConeGeometry(.17, .46, 12), beak, 0, -.04, .58, [1.15, 1, .75], [Math.PI / 2 + .12, 0, 0]); rig.jaw = grp(H, 0, -.13, .36); put(rig.jaw, new T.ConeGeometry(.12, .32, 10), M(new T.Color(0xd9822b), { roughness: .5 }), 0, -.02, .14, [1.15, 1, .5], [Math.PI / 2, 0, 0]);
+  eyes(rig, H, .22, .12, .3, .17, p, { turn: .42, iris: p.accent, brow: false }); rig.eyes[b.seed & 1].scale.setScalar(.25); // one eye never matches
+  if (KB.isPure(b)) put(H, crack(.47, 1, 0, Math.PI * .36, true), shell, .03, .1, -.05, 1, [-.16, 0, -.2]); // a cap of eggshell, unless its subtype brings a hat
+  for (let i = 0; i < 3; i++) { const f = grp(H, (i - 1) * .06, .36, -.2); put(f, tube([V(0, 0, 0), V((i - 1) * .06, .16, -.1), V((i - 1) * .12, .22 + (i === 1 ? .1 : 0), -.26)], [.05, .045, .012], 8, 6), i === 1 ? acc : dark); rig.ears.push(f); }
+  let q = grp(B, 0, .02, -.55); q.rotation.x = .25; for (let i = 0; i < 3; i++) { rig.tail.push(q); for (const s of [-1, 0, 1]) put(q, BALL, (i + s) % 2 ? dark : down, s * .1, 0, -.16, [.085, .03, .22], [0, -s * .16, 0]); if (i < 2) { q = grp(q, 0, 0, -.26); q.rotation.x = .12; } }
+};
+
 /* ---------- subtype dress: a feature borrowed from another creature, or a theme's costume ----------
    Head tops and backs sit in different places on each body: [x, y, z, size] and [x, y, z, size, how far it faces backwards]. */
-const TOP = { dogear: [0, .46, .02, .8], pixmoth: [0, .34, 0, .82], subwoof: [0, .33, 0, 1], reeltail: [0, .36, .02, .8], brackrab: [0, .27, -.38, 1.05], zipodillo: [0, .42, 0, .72], tabulisk: [0, .43, .02, 1.05], daemote: [0, .47, 0, .95] };
-const BACK = { dogear: [0, .5, -.35, .8, 0], pixmoth: [0, -.05, -.34, .7, 1], subwoof: [0, .66, -.3, 1, 0], reeltail: [0, .3, -.36, .85, .75], brackrab: [0, .46, -.32, .85, .5], zipodillo: [0, .7, -.42, .8, .35], tabulisk: [0, .42, -.5, 1, 1], daemote: [0, .12, -.46, .85, 1] };
+const TOP = { dogear: [0, .46, .02, .8], pixmoth: [0, .34, 0, .82], subwoof: [0, .33, 0, 1], reeltail: [0, .36, .02, .8], brackrab: [0, .27, -.38, 1.05], zipodillo: [0, .42, 0, .72], tabulisk: [0, .43, .02, 1.05], daemote: [0, .47, 0, .95], kilokoo: [0, .4, -.04, .8] };
+const BACK = { dogear: [0, .5, -.35, .8, 0], pixmoth: [0, -.05, -.34, .7, 1], subwoof: [0, .66, -.3, 1, 0], reeltail: [0, .3, -.36, .85, .75], brackrab: [0, .46, -.32, .85, .5], zipodillo: [0, .7, -.42, .8, .35], tabulisk: [0, .42, -.5, 1, 1], daemote: [0, .12, -.46, .85, 1], kilokoo: [0, .18, -.5, .75, .8] };
 function dress(rig, p, b) {
   const sub = KB.subOf(b); if (sub === b.fam) return;
   const [hx, hy, hz, hs] = TOP[b.fam], [bx, by, bz, bs, up] = BACK[b.fam];
@@ -257,6 +276,12 @@ function dress(rig, p, b) {
     daemote() { // horns and a turning cog halo
       for (const s of [-1, 1]) put(H, tube([V(s * .26, -.12, 0), V(s * .44, .14, 0), V(s * .36, .44, .06)], [.13, .09, .012], 12, 10), dark);
       const o = rig.spin = grp(H, 0, .56, 0); put(o, new T.TorusGeometry(.36, .035, 8, 32), acc, 0, 0, 0, 1, [Math.PI / 2, 0, 0]); for (let i = 0; i < 6; i++) put(o, rbox(.1, .08, .12, .02), dark, Math.cos(i * 1.047) * .36, 0, Math.sin(i * 1.047) * .36, 1, [0, -i * 1.047, 0]);
+    },
+    kilokoo() { // sitting in somebody's egg: a cap of shell, a bigger piece behind, and a few loose feathers
+      const r = KB.rngFrom(b.seed ^ 5), egg = M(new T.Color(0xffffff), { roughness: .55, ...DBL, map: canvasTex(128, 64, (g, w, h) => { g.fillStyle = css(p.paper); g.fillRect(0, 0, w, h); for (let i = 0; i < 46; i++) { g.fillStyle = css(i % 4 ? p.dark : p.accent); g.beginPath(); g.ellipse(r() * w, r() * h, 1 + r() * 3, 1 + r() * 3, 0, 0, 7); g.fill(); } }) });
+      const piece = (rad, to) => { const g = new T.SphereGeometry(rad, 18, 8, 0, 6.283, 0, to), P = g.attributes.position; for (let i = 0; i < 19; i++) P.setY(8 * 19 + i, P.getY(8 * 19 + i) + (i % 18 % 2 ? .07 : -.07)); g.computeVertexNormals(); return g; };
+      put(H, piece(.44, 1.25), egg, 0, -.26, -.03, 1, [-.1, 0, .16]); put(K, piece(.46, 1.2), egg, 0, -.22, 0, [1, 1, 1.1]);
+      for (const s of [-1, 0, 1]) { const f = grp(K, s * .14, .12, -.2); put(f, BALL, s ? dark : acc, 0, .05, -.26, [.085, .035, .3], [.25, 0, 0]); f.rotation.y = -s * .3; rig.sway.push([f, 0]); }
     },
     scifi() { // aerial helmet and jet pack
       put(H, new T.SphereGeometry(.4, 24, 10, 0, 6.283, 0, 1.25), metal, 0, -.24, -.02, [1.12, .8, 1.1]); put(H, new T.TorusGeometry(.42, .035, 8, 32), acc, 0, -.13, -.02, [1.1, 1.1, 1], [Math.PI / 2, 0, 0]); put(H, cyl(.018, .025, .4, 8), metal, .12, .22, -.05, 1, [0, 0, -.15]); rig.flicker.push(put(H, BALL, acc, .155, .45, -.05, .08));

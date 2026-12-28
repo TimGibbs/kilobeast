@@ -36,6 +36,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .foe{display:grid;grid-template-columns:76px 1fr;gap:12px;align-items:center;border-bottom:2px solid var(--line);padding-bottom:10px}.foe img,.kept img{width:76px;height:76px;background:#bfe3ea;border-radius:10px}.foe p{font-size:14.5px}
 .kept{display:grid;grid-template-columns:76px 1fr auto;gap:12px;align-items:center}.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
 input[type=text],select{font:inherit;padding:10px 12px;min-height:46px;border:2px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);width:100%}
+label input,label select{margin-top:7px}
 /* fight */
 #fight{position:fixed;inset:0;z-index:5;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between}#fight>*{pointer-events:auto}
 #bars{display:grid;grid-template-columns:1fr 72px 1fr;gap:12px;padding:12px max(2vw,12px);align-items:start;color:#fff}#bars .t{font:400 34px/1 "Titan One";text-align:center;background:var(--ink);border-radius:10px;padding:9px 0}

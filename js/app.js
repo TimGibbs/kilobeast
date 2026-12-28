@@ -104,7 +104,7 @@ function mindChart(b, marks = []) {
         for (let band = 0; band < 4; band++) {
             h += `<span class="h">${range(band)}</span>`;
             for (let l = 0; l < 3; l++) {
-                const c = K.cellOf(d, band, l), [q, g] = K.loadout(b)[band], p = K.odds(b.w, c, T, [true, true, true, true, !!q, !!g && l > 0]), a = p.indexOf(Math.max(...p));
+                const c = K.cellOf(d, band, l), [q, g] = [0, 1].map(s => K.loadoutsOf(b).some((_, k) => K.loadout(b, k)[band][s])), p = K.odds(b.w, c, T, [true, true, true, true, !!q, !!g && l > 0]), a = p.indexOf(Math.max(...p));
                 h += `<span class="cell${marks.includes(c) ? ' new' : ''}" style="background:var(--${K.ACTIONS[a]})">${K.ACTION_TEXT[K.ACTIONS[a]]}<small>${Math.round(p[a] * 100)}%</small></span>`;
             }
         }
@@ -117,6 +117,17 @@ const favourites = (b) => { const T = K.temperature(b.composure), r = []; for (l
     r.push(p.indexOf(Math.max(...p)) + ':' + Math.round(Math.max(...p) * 12));
 } return r; };
 const changed = (a, b) => b.map((x, i) => x !== a[i] ? i : -1).filter(i => i >= 0);
+/* ---------- loadouts ---------- */
+// Two buttons to pick what it starts a bout with. The boxes show where each loadout has a hit. Used wherever a bout is about to start.
+const loadouts = (b) => `<div class="acts" role="group" aria-label="Loadout" data-loadouts="${esc(b.id)}">${K.loadoutsOf(b).map((_, i) => {
+    const l = K.loadout(b, i), on = i === (b.chosen || 0), at = (s) => range(l.flatMap((x, d) => x[s] ? [d] : []));
+    return act(`loadout:${i}.${esc(b.id)}`, `Loadout ${i + 1}`, `<span class="reach">Quick ${at(0)}</span><span class="reach">Big ${at(1)}</span><span class="${on ? 'up' : ''}">${on ? 'Starts with this' : 'Tap to start with this'}</span>`, false, '', `aria-pressed="${on}"`);
+}).join('')}</div>`;
+// The chosen loadout, with a list of the moves it knows for every spot.
+function loadoutEditor(b) {
+    const now = K.loadoutsOf(b)[b.chosen || 0], spot = (s) => { const l = K.movesFor(b, s), name = `${s % 2 ? 'Big' : 'Quick'} move, ${K.BANDS[s >> 1].toLowerCase()} range`; return `<select id="spot${s}" data-spot="${s}" aria-label="${name}" ${l.length ? '' : 'disabled'}><option value="">${l.length ? 'Empty' : 'None known'}</option>${l.map(i => `<option value="${i}" ${now[s] === i ? 'selected' : ''}>${K.techOf(b, i).name}</option>`).join('')}</select>`; };
+    return `<div class="loadout"><span></span><b>Quick</b><b>Big</b>${K.BANDS.map((_, d) => range(d) + spot(d * 2) + spot(d * 2 + 1)).join('')}</div>`;
+}
 /* ---------- ranch panel ---------- */
 const nextCup = () => S.week + ((4 - S.week % 4) % 4), rankOf = (b) => K.RANKS[b.rank], cupFor = (w) => K.makeCup(S.beast.rank, K.examWeek(w), S.cupSeed + w, K.cupFormat(w));
 const CUP_IS = { robin: 'a round robin', knockout: 'a knockout', groups: 'two groups and a final', swiss: 'a Swiss cup' };
@@ -184,13 +195,14 @@ const PAGES = {
     <div><h3>${esc(b.name)} against the field</h3><p class="fine">The red mark is the entrants' average.</p></div>${statRows(b, max, k => c.foes.reduce((s, f) => s + f.stats[k], 0) / c.foes.length)}`;
     },
     beast(b) {
-        const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature], all = Array.from({ length: K.techCount(b) }, (_, i) => K.techOf(b, i)), using = K.loadout(b).flat().filter(t => t !== null).map(t => t.i), sub = K.subOf(b), pure = K.isPure(b);
+        const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature], all = Array.from({ length: K.techCount(b) }, (_, i) => K.techOf(b, i)), using = K.loadoutsOf(b), here = b.chosen || 0, sub = K.subOf(b), pure = K.isPure(b);
         const move = (t) => {
-            const has = b.techs.includes(t.i), can = K.canStudy(b, t.i), on = using.includes(t.i), info = `<span>${range(t.band)} ${t.slot === 'q' ? 'Quick' : 'Big'}, ${t.kind === 'F' ? 'Force' : 'Logic'}${t.tag ? ', ' + K.TAG_TEXT[t.tag] : ''}</span>`;
-            return has ? act('equip:' + t.i, t.name, info + `<span class="${on ? 'up' : ''}">${on ? 'In use' : 'Known. Tap to use this one'}</span>`, false, '', `aria-pressed="${on}"`) : act('study:' + t.i, t.name, info + `<span>${can ? 'Ready to learn' : 'Needs ' + t.need + ' ' + K.STAT_INFO[t.needStat][0]}</span>`, !can || S.cash < K.studyCost(S.ranch));
+            const has = b.techs.includes(t.i), can = K.canStudy(b, t.i), on = using[here].includes(t.i), where = using.flatMap((l, k) => l.includes(t.i) ? [k + 1] : []), info = `<span>${range(t.bands)} ${t.slot === 'q' ? 'Quick' : 'Big'}, ${t.kind === 'F' ? 'Force' : 'Logic'}${t.tag ? ', ' + K.TAG_TEXT[t.tag] : ''}</span>`;
+            return has ? act('equip:' + t.i, t.name, info + `<span class="${on ? 'up' : ''}">${where.length === using.length ? 'In both loadouts' : `${where.length ? `In loadout ${where[0]}` : 'Known'}${on ? '' : `. Tap to put it in loadout ${here + 1}`}`}</span>`, false, '', `aria-pressed="${on}"`) : act('study:' + t.i, t.name, info + `<span>${can ? 'Ready to learn' : 'Needs ' + t.need + ' ' + K.STAT_INFO[t.needStat][0]}</span>`, !can || S.cash < K.studyCost(S.ranch));
         };
         return `<div><h3>${K.kindName(b)}</h3><p>Type ${F.name}: ${F.blurb.toLowerCase().replace(/\.$/, '').split('. ')[0]}. ${pure ? 'No subtype, so it starts calmer and grows true to type.' : `Subtype ${K.subName(sub)}: ${K.THEMES[sub] ? K.THEMES[sub].blurb.toLowerCase().replace(/\.$/, '') : K.FAMILIES[sub].blurb.toLowerCase().split('. ')[0].replace(/\.$/, '')}.`}</p></div><p class="fine">${b.parents ? 'Merged from' : 'Found in'} ${esc(b.file)}. ${X.name} strain. Generation ${b.gen}. ${N[0]}: ${N[1]}. ${count(b.wins, 'win')}, ${b.losses} lost, ${b.draws ? `${b.draws} drawn, ` : ''}${count(b.cups, 'cup')}.</p><div><h3>Stats</h3><p class="fine">The letter is how fast it grows, from A down to E. Type counts for two thirds, subtype for one third.</p></div>${statRows(b, Math.max(260, ...Object.values(b.stats)), null, true)}
-    <div><h3>Techniques</h3><p class="fine">A study trip takes ${K.STUDY_WEEKS} weeks and ${K.studyCost(S.ranch)} cr, and always works if it meets the requirement. One quick and one big move can be in use at each distance.</p></div>
+    <div><h3>Loadouts</h3><p class="fine">Each one has room for a quick and a big move at every distance. A move with more than one box filled can go in each of those distances. Pick one to change it and to start bouts with it. Both go into the arena, and it can switch between them there.</p></div>${loadouts(b)}${loadoutEditor(b)}
+    <div><h3>Techniques</h3><p class="fine">A study trip takes ${K.STUDY_WEEKS} weeks and ${K.studyCost(S.ranch)} cr, and always works if it meets the requirement.</p></div>
     <div class="acts">${all.slice(0, 8).map(move).join('')}</div>${pure ? '' : `<div><h3>${K.subName(sub)} moves</h3><p class="fine">From its subtype.</p></div><div class="acts">${all.slice(8).map(move).join('')}</div>`}
     <div class="row"><button class="btn" data-do="share">Save as a creature file</button><button class="btn alt" data-do="retire">Move to the archive</button></div><p class="fine">Send the file to a friend, or enter it in a <a href="../kilobeast-tournament/" target="_blank" rel="noopener">tournament</a>. ${esc(b.name)} stays here too.</p>`;
     },
@@ -320,7 +332,7 @@ const DO = {
     },
     lesson(id) { return week('lesson', 2.1, () => { const a = favourites(S.beast), r = K.doLesson(S.beast, id, K.loadsAt(S.ranch)); fresh = changed(a, favourites(S.beast)); sfx.good(); return `Lesson learned: ${K.LESSONS.find(l => l.id === id).name.toLowerCase()}.` + wearNote(r.extra); }); },
     async study(i) { if (busy)
-        return; busy = true; S.cash -= K.studyCost(S.ranch); await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}.` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; },
+        return; busy = true; S.cash -= K.studyCost(S.ranch); await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}. ${r.set ? 'It is in both loadouts.' : 'Put it in a loadout on the Beast tab to use it.'}` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; },
     build(k) {
         const s = S_();
         if (busy || !s || !K.build(s, k))
@@ -339,7 +351,33 @@ const DO = {
         }
     },
     types() { return tell('Your ranch', `<div id="ranchPage">${ranchPage(S_() || K.newGame())}</div>`, 'Go back'); },
-    equip(i) { K.equip(S.beast, +i); save(); draw(); },
+    equip(i) {
+        const b = S.beast, k = b.chosen || 0, t = K.techOf(b, +i), now = K.loadoutsOf(b)[k], open = K.spotsOf(t).filter(s => now[s] === null);
+        if (now.includes(t.i))
+            return;
+        for (const s of open.length ? open : [K.spotOf(t)])
+            K.setMove(b, k, s, t.i);
+        save();
+        draw();
+    },
+    loadout(v) {
+        const [i, id] = v.split('.'), b = [S.beast, ...S.archive].find(x => x?.id === id);
+        if (!b)
+            return;
+        b.chosen = +i;
+        if (!busy) {
+            save();
+            if (S.beast && body.dataset.view === 'ranch')
+                draw();
+        }
+        for (const e of document.querySelectorAll('[data-loadouts]'))
+            if (e.dataset.loadouts === id) {
+                const at = e.parentElement, had = e.contains(document.activeElement);
+                e.outerHTML = loadouts(b);
+                if (had)
+                    at.querySelector(`[data-do="loadout:${v}"]`).focus();
+            }
+    },
     food(k) { S.food = k; save(); draw(); }, buy(k) { const it = K.ITEMS[k]; if (S.cash < it.cost)
         return; S.cash -= it.cost; S.items[k] = (S.items[k] || 0) + 1; sfx.tap(); save(); draw(); },
     use(k) { const b = S.beast, it = K.ITEMS[k]; if (!S.items[k] || S.itemUsed || busy)
@@ -365,7 +403,7 @@ const DO = {
         drawTitle();
     } },
 };
-function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Distance.</b> Four boxes show a move's range, from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On its button, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. The Ranch tab shows which types are still locked, and how to earn them.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
+function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Equip.</b> A beast has two loadouts, on its Beast page. Each can hold a quick and a big move for every distance, and you choose which one it starts a bout with. When you are driving, switch with the button or the up arrow. On its own, a beast switches by itself.</p><p><b>Distance.</b> Four boxes show a move's range, and some moves have more than one. They go from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On its button, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. The Ranch tab shows which types are still locked, and how to earn them.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, up switches loadout, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
 let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
@@ -377,7 +415,7 @@ function drawBars() {
 }
 // On a button for hits: the distances where it has one, and where it is standing.
 const reach = (f, s) => range(f.slots.flatMap((sl, i) => sl[s] ? [i] : []), bout.band);
-const speeds = () => `<div class="under">${bout.control === 'full' ? '<span class="keys">Arrows move, down covers, Z quick, X big</span>' : ''}${(bout.control === 'full' ? [1] : [1, 2, 4]).map(s => bout.control === 'full' ? '' : `<button data-sp="${s}" aria-pressed="${speed === s}">${s}x</button>`).join('')}${bout.control === 'full' ? '' : '<button data-sp="0">Skip to the result</button>'}</div>`;
+const speeds = () => `<div class="under">${bout.control === 'full' ? '<span class="keys">Arrows move, down covers, up switches, Z quick, X big</span>' : ''}${(bout.control === 'full' ? [1] : [1, 2, 4]).map(s => bout.control === 'full' ? '' : `<button data-sp="${s}" aria-pressed="${speed === s}">${s}x</button>`).join('')}${bout.control === 'full' ? '' : '<button data-sp="0">Skip to the result</button>'}</div>`;
 function drawControls() {
     if (!bout)
         return;
@@ -385,7 +423,7 @@ function drawControls() {
     let html;
     if (bout.control === 'full') {
         const at = (t, a, n) => `<button data-hold="${a}" style="background:var(--${K.ACTIONS[a]})" ${t && f.charge >= t.cost ? '' : 'disabled'} class="${bout.input === a ? 'on' : ''}">${t ? t.name : n}${t ? odds(Math.round(bout.hitChance(f, t)), t.cost) : ''}${reach(f, a - 4)}</button>`;
-        html = `<div class="pad"><button data-hold="1" style="background:var(--retreat)">Back off</button><button data-hold="0" style="background:var(--advance)">Move in</button><button data-hold="3" style="background:var(--cover)">Cover up</button>${at(q, 4, 'Quick hit')}${at(b, 5, 'Big hit')}</div>`;
+        html = `<div class="pad"><button data-hold="1" style="background:var(--retreat)">Back off</button><button data-hold="0" style="background:var(--advance)">Move in</button><button data-hold="3" style="background:var(--cover)">Cover up</button>${at(q, 4, 'Quick hit')}${at(b, 5, 'Big hit')}</div>${bout.differ(f) ? `<div class="under"><button data-swap ${bout.canSwap(f) ? '' : 'disabled'}>Switch to loadout ${2 - f.kit}</button></div>` : ''}`;
     }
     else {
         const p = K.odds(f.m.w, bout.cell(f), f.T, m);
@@ -438,6 +476,8 @@ function stepFight(dt) {
             floatText(1 - e.i, 'Miss', 'soft');
             sfx.miss();
         }
+        if (e.e === 'swap')
+            floatText(e.i, `Loadout ${e.to + 1}`, 'soft');
         if (e.e === 'call')
             $('feed').textContent = e.ok ? 'It heard you.' : 'It ignored you.';
         if (e.e === 'end') {
@@ -461,7 +501,7 @@ function stepFight(dt) {
 }
 function finishFight(o) { if (bout !== o || !fightEnd)
     return; const done = fightEnd; fightEnd = null; bout = null; Stage.endBout(); $('fight').hidden = true; body.dataset.view = 'ranch'; $('floaters').innerHTML = ''; done(o); }
-const vs = (f, line) => ask(`<div class="foe" style="border:0"><img alt="" src="${Stage.portrait(f)}"><div><h2>${esc(f.name)}</h2><p>${line}</p></div></div><div class="row"><button class="btn" data-ok="1">Start the bout</button></div>`);
+const vs = (f, line) => ask(`<div class="foe" style="border:0"><img alt="" src="${Stage.portrait(f)}"><div><h2>${esc(f.name)}</h2><p>${line}</p></div></div>${loadouts(S.beast)}<div class="row"><button class="btn" data-ok="1">Start the bout</button></div>`);
 // Every cup is shown on the same screen as the tournament page. The rivals' own matches are played out too, and only
 // yours are fought here. An exam is three set bouts, one a round.
 const cupScreen = (html) => new Promise(res => { modalDone = () => { modalDone = null; $('cup').hidden = true; res(); }; $('cup').innerHTML = `<div>${html}</div>`; $('cup').hidden = false; $('cup').scrollTop = 0; $('cup').querySelector('[data-ok]').focus({ preventScroll: true }); });
@@ -480,7 +520,7 @@ async function runCup() {
     const mine = () => c.matches.find(x => (x.a === 0 || x.b === 0) && official[x.no] === undefined);
     while ((m = mine())) {
         const first = m.a === 0, f = all[first ? m.b : m.a], s = K.STYLES[f.style];
-        await cupScreen(`<section class="sheet"><h2>${news || title}</h2><p>${bouts ? '' : cup.exam ? 'Win all three bouts to pass. ' : K.CUPS[cup.format].text + ' '}${bouts ? 'Next' : 'First'}, in ${CupView.where(c, m)}: <b>${esc(b.name)}</b> against <b>${esc(f.name)}</b>${sofar.length ? ' again. This match needs a winner' : ''}.</p><div class="foe" style="border:0;padding:0"><img alt="" src="${Stage.portrait(f)}"><div><b>${s[0]}.</b> ${s[1]} ${s[2]}</div></div><div class="row"><button class="btn" data-ok="1">Start the bout</button></div></section>${board(m.no)}`);
+        await cupScreen(`<section class="sheet"><h2>${news || title}</h2><p>${bouts ? '' : cup.exam ? 'Win all three bouts to pass. ' : K.CUPS[cup.format].text + ' '}${bouts ? 'Next' : 'First'}, in ${CupView.where(c, m)}: <b>${esc(b.name)}</b> against <b>${esc(f.name)}</b>${sofar.length ? ' again. This match needs a winner' : ''}.</p><div class="foe" style="border:0;padding:0"><img alt="" src="${Stage.portrait(f)}"><div><b>${s[0]}.</b> ${s[1]} ${s[2]}</div></div>${loadouts(b)}<div class="row"><button class="btn" data-ok="1">Start the bout</button></div></section>${board(m.no)}`);
         const o = await fight(f, ctl, from), won = o.over.w === 0, drew = o.over.w === K.DRAW, left = Math.round(o.f[0].hp / o.f[0].max * 100) - Math.round(o.f[1].hp / o.f[1].max * 100);
         bouts++;
         drew ? (draws++, b.draws = (b.draws || 0) + 1) : won ? (wins++, b.wins++) : b.losses++;
@@ -622,7 +662,7 @@ async function share(id) {
     if (!b)
         return;
     const n = esc(b.name);
-    const v = await ask(`<h2>Save ${n} as a file</h2><p>The file holds its stats, its moves and everything you taught it. A friend can bring ${n} into their own archive, or you can enter it in a tournament.</p><label class="fine">Your name, shown next to ${n} (optional)<input type="text" id="keeperIn" maxlength="16" value="${esc(S.keeper || '')}" autocomplete="off"></label><div class="row"><button class="btn" data-ok="keeperIn">Save the file</button><button class="btn alt" data-ok="cancel">Go back</button></div>`);
+    const v = await ask(`<h2>Save ${n} as a file</h2><p>The file holds its stats, its moves and everything you taught it. A friend can bring ${n} into their own archive, or you can enter it in a tournament, where it starts with the loadout you pick here.</p>${loadouts(b)}<label class="fine">Your name, shown next to ${n} (optional)<input type="text" id="keeperIn" maxlength="16" value="${esc(S.keeper || '')}" autocomplete="off"></label><div class="row"><button class="btn" data-ok="keeperIn">Save the file</button><button class="btn alt" data-ok="cancel">Go back</button></div>`);
     if (v === null)
         return;
     S.keeper = v.trim();
@@ -875,6 +915,8 @@ addEventListener('click', e => {
         drawBars();
         return drawControls();
     }
+    if (d.swap !== undefined)
+        return swap();
     if (d.do) {
         const [f, a] = d.do.split(':');
         if (f !== 'mute')
@@ -888,9 +930,25 @@ else if (S && S.beast && body.dataset.view === 'ranch') {
     sfx.cry(S.beast);
     Stage.react('cheer', .9);
 } });
-addEventListener('change', e => { const t = e.target; if (t.id === 'partner')
-    partner = t.value; if (t.id === 'filePick' && t.files[0])
-    fromFile(t.files[0], bringOnly); });
+addEventListener('change', e => {
+    const t = e.target;
+    if (t.id === 'partner')
+        partner = t.value;
+    if (t.dataset.spot) {
+        const b = S.beast;
+        if (!K.setMove(b, b.chosen || 0, +t.dataset.spot, t.value === '' ? null : +t.value))
+            toast('A loadout needs at least one move.');
+        save();
+        draw();
+        $(t.id).focus();
+    }
+    if (t.id === 'filePick' && t.files[0])
+        fromFile(t.files[0], bringOnly);
+});
+const swap = () => { if (bout?.control === 'full' && bout.swap(bout.f[0])) {
+    sfx.tap();
+    drawControls();
+} };
 const HK = { 0: 'r', 1: 'l', 3: 'c', 4: 'q', 5: 'b' }, KEYS = { ArrowLeft: 'l', ArrowRight: 'r', ArrowDown: 'c', a: 'l', d: 'r', s: 'c', z: 'q', x: 'b', j: 'q', k: 'b' };
 const press = (k, on) => { holding[k] = on; if (on && bout && bout.control === 'full' && (k === 'q' || k === 'b')) {
     bout.input = k === 'q' ? 4 : 5;
@@ -911,6 +969,10 @@ addEventListener('keydown', e => { if (e.key === 'Enter' && modalDone && e.targe
     e.preventDefault();
     if (!e.repeat)
         press(k, true);
+} if (bout && ['ArrowUp', 'w', 'W'].includes(e.key)) {
+    e.preventDefault();
+    if (!e.repeat)
+        swap();
 } });
 addEventListener('keyup', e => { const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k)
     press(k, false); });

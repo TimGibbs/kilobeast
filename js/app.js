@@ -1,281 +1,771 @@
-// Screens, saving, sound and the week loop. Rules live in engine.js, pictures in scene.js.
-{
-const K = KB, $ = id => document.getElementById(id), body = document.body;
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const cap = s => s[0].toUpperCase() + s.slice(1), money = n => n.toLocaleString('en-GB') + ' cr', wait = ms => new Promise(r => setTimeout(r, ms));
+// Screens, saving, sound and the week loop. Rules live in rules/, pictures in shared/scene.ts.
+import * as K from '../rules/index.js';
+import * as cupRules from '../rules/cup.js';
+import * as CupView from '../shared/cup-view.js';
+import { esc } from '../shared/cup-view.js';
+import { Stage } from '../shared/scene.js';
+const Cup = { ...cupRules }; // a copy, so that a browser test can set up a rare result
+const $ = (id) => document.getElementById(id), body = document.body;
+const money = (n) => n.toLocaleString('en-GB') + ' cr', wait = (ms) => new Promise(r => setTimeout(r, ms));
+// S is the game being played, and null on a title screen with no game. Code that only runs during a game says S!
 let S = null, tab = 'week', fresh = [], busy = false, muted = false, partner = 'random';
-
 /* ---------- saving: this browser at once, the player's private store when available ---------- */
-const KEY = 'kilobeast-save-1'; let cloud = null, cloudReady = false, cloudTimer = null;
-const readLocal = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+const KEY = 'kilobeast-save-1';
+let cloud = null, cloudReady = false, cloudTimer;
+const readLocal = () => { try {
+    return JSON.parse(localStorage.getItem(KEY));
+}
+catch {
+    return null;
+} };
 function save() {
-  if (!S) return; S.seq++; S.at = Date.now(); const json = JSON.stringify(S); try { localStorage.setItem(KEY, json); } catch { }
-  if (cloud && cloudReady) { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloud.set({ v: 1, at: S.at, json: JSON.stringify(S) }).catch(() => { }), 1200); }
+    if (!S)
+        return;
+    S.seq++;
+    S.at = Date.now();
+    const json = JSON.stringify(S);
+    try {
+        localStorage.setItem(KEY, json);
+    }
+    catch { }
+    if (cloud && cloudReady) {
+        clearTimeout(cloudTimer);
+        cloudTimer = setTimeout(() => cloud.set({ v: 1, at: S.at, json: JSON.stringify(S) }).catch(() => { }), 1200);
+    }
 }
 async function openCloud() {
-  try { if (!window.claude?.use) return; const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]); if (!db || !user) return;
-    cloud = db.doc('data/users/' + await user.id() + '/save'); const snap = await cloud.get(); if (snap.metadata?.fromCache) return; cloudReady = true;
-    const local = S || readLocal(); if (snap.exists) { const d = snap.data(); if (!local || d.at > (local.at || 0)) { if (!S) { try { localStorage.setItem(KEY, d.json); } catch { } drawTitle(); } } }
-    if (S) save();
-  } catch { }
+    try {
+        const host = window.claude;
+        if (!host?.use)
+            return;
+        const [db, user] = await Promise.all([host.use('db'), host.use('user')]);
+        if (!db || !user)
+            return;
+        cloud = db.doc('data/users/' + await user.id() + '/save');
+        const snap = await cloud.get();
+        if (snap.metadata?.fromCache)
+            return;
+        cloudReady = true;
+        const local = S || readLocal();
+        if (snap.exists) {
+            const d = snap.data();
+            if (!local || d.at > (local.at || 0)) {
+                if (!S) {
+                    try {
+                        localStorage.setItem(KEY, d.json);
+                    }
+                    catch { }
+                    drawTitle();
+                }
+            }
+        }
+        if (S)
+            save();
+    }
+    catch { }
 }
-
 /* ---------- sound ---------- */
-let ac = null; const audio = () => { if (muted) return null; try { ac = ac || new (window.AudioContext || webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); return ac; } catch { return null; } };
-function tone(f, d = .12, type = 'square', vol = .05, to = f, at = 0) { const a = audio(); if (!a) return; const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + at; o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + d); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(a.destination); o.start(t); o.stop(t + d); }
+let ac = null;
+const audio = () => { if (muted)
+    return null; try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state === 'suspended')
+        ac.resume();
+    return ac;
+}
+catch {
+    return null;
+} };
+function tone(f, d = .12, type = 'square', vol = .05, to = f, at = 0) { const a = audio(); if (!a)
+    return; const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + at; o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + d); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(a.destination); o.start(t); o.stop(t + d); }
 const sfx = { tap: () => tone(520, .05, 'triangle', .05), good: () => [523, 659, 784].forEach((f, i) => tone(f, .14, 'triangle', .08, f, i * .08)), bad: () => tone(220, .3, 'triangle', .08, 120), win: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, .18, 'square', .04, f, i * .11)),
-  hit: big => { tone(big ? 130 : 220, big ? .28 : .12, 'sawtooth', big ? .12 : .07, 40); if (big) tone(60, .3, 'sine', .2, 30); }, miss: () => tone(700, .12, 'sine', .04, 1100), block: () => tone(900, .09, 'square', .04, 500), wind: big => tone(big ? 150 : 260, big ? .5 : .2, 'sine', .04, big ? 420 : 500),
-  cry: b => { const r = K.rngFrom(b.seed), base = 160 + r() * 520, n = 2 + Math.floor(r() * 3), ty = ['square', 'sawtooth', 'triangle'][Math.floor(r() * 3)]; for (let i = 0; i < n; i++) tone(base * (.7 + r() * .9), .1 + r() * .16, ty, .05, base * (.6 + r() * 1.1), i * .12); } };
-
+    hit: (big) => { tone(big ? 130 : 220, big ? .28 : .12, 'sawtooth', big ? .12 : .07, 40); if (big)
+        tone(60, .3, 'sine', .2, 30); }, miss: () => tone(700, .12, 'sine', .04, 1100), block: () => tone(900, .09, 'square', .04, 500), wind: (big) => tone(big ? 150 : 260, big ? .5 : .2, 'sine', .04, big ? 420 : 500),
+    cry: (b) => { const r = K.rngFrom(b.seed), base = 160 + r() * 520, n = 2 + Math.floor(r() * 3), ty = ['square', 'sawtooth', 'triangle'][Math.floor(r() * 3)]; for (let i = 0; i < n; i++)
+        tone(base * (.7 + r() * .9), .1 + r() * .16, ty, .05, base * (.6 + r() * 1.1), i * .12); } };
 /* ---------- small ui parts ---------- */
 let modalDone = null;
-const modal = (html, side) => { $('card').innerHTML = html; $('modal').hidden = false; $('modal').className = side ? 'side' : ''; $('card').scrollTop = 0; const f = $('card').querySelector('input,[data-ok]'); if (f && !side) f.focus({ preventScroll: true }); };
+const modal = (html, side) => { $('card').innerHTML = html; $('modal').hidden = false; $('modal').className = side ? 'side' : ''; $('card').scrollTop = 0; const f = $('card').querySelector('input,[data-ok]'); if (f && !side)
+    f.focus({ preventScroll: true }); };
+// The answer is the data-ok of the button pressed, or what was typed in the box it names. null means they went back.
 const ask = (html, side) => new Promise(res => { modalDone = v => { modalDone = null; $('modal').hidden = true; res(v); }; modal(html, side); });
 const tell = (t, p, ok = 'Continue', side) => ask(`<h2>${t}</h2>${p}<div class="row"><button class="btn" data-ok="1">${ok}</button></div>`, side);
-let toastT; const toast = m => { $('toast').textContent = m; $('toast').className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => $('toast').className = '', 2800); };
+let toastT;
+const toast = (m) => { $('toast').textContent = m; $('toast').className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => $('toast').className = '', 2800); };
 const gauge = (n, v, hot) => `<div class="gauge${hot ? ' hot' : ''}">${n} ${Math.round(v)}<i><b style="width:${v}%"></b></i></div>`;
-const gains = g => Object.entries(g).map(([k, v]) => `<span class="${v > 0 ? 'up' : 'down'}">${v > 0 ? '+' : ''}${v} ${K.STAT_INFO[k][0]}</span>`).join(' ');
+const statsOf = (g) => Object.entries(g);
+const gains = (g) => statsOf(g).map(([k, v]) => `<span class="${v > 0 ? 'up' : 'down'}">${v > 0 ? '+' : ''}${v} ${K.STAT_INFO[k][0]}</span>`).join(' ');
 function mindChart(b, marks = []) {
-  const T = K.temperature(b.composure), out = d => { let h = `<div class="grid"><span class="h"></span>${K.CHARGES.map(c => `<span class="h c">${c} charge</span>`).join('')}`;
-    for (let band = 0; band < 4; band++) { h += `<span class="h">${K.BANDS[band]}</span>`; for (let l = 0; l < 3; l++) { const c = K.cellOf(d, band, l), [q, g] = K.loadout(b)[band], p = K.odds(b.w, c, T, [true, true, true, true, !!q, !!g && l > 0]), a = p.indexOf(Math.max(...p)); h += `<span class="cell${marks.includes(c) ? ' new' : ''}" style="background:var(--${K.ACTIONS[a]})">${K.ACTION_TEXT[K.ACTIONS[a]]}<small>${Math.round(p[a] * 100)}%</small></span>`; } } return h + '</div>'; };
-  return `<div class="mind"><h3>When the foe is calm</h3>${out(false)}<h3>When the foe is charged or swinging</h3>${out(true)}</div>`;
+    const T = K.temperature(b.composure), out = (d) => {
+        let h = `<div class="grid"><span class="h"></span>${K.CHARGES.map(c => `<span class="h c">${c} charge</span>`).join('')}`;
+        for (let band = 0; band < 4; band++) {
+            h += `<span class="h">${K.BANDS[band]}</span>`;
+            for (let l = 0; l < 3; l++) {
+                const c = K.cellOf(d, band, l), [q, g] = K.loadout(b)[band], p = K.odds(b.w, c, T, [true, true, true, true, !!q, !!g && l > 0]), a = p.indexOf(Math.max(...p));
+                h += `<span class="cell${marks.includes(c) ? ' new' : ''}" style="background:var(--${K.ACTIONS[a]})">${K.ACTION_TEXT[K.ACTIONS[a]]}<small>${Math.round(p[a] * 100)}%</small></span>`;
+            }
+        }
+        return h + '</div>';
+    };
+    return `<div class="mind"><h3>When the foe is calm</h3>${out(false)}<h3>When the foe is charged or swinging</h3>${out(true)}</div>`;
 }
-const favourites = b => { const T = K.temperature(b.composure), r = []; for (let c = 0; c < 24; c++) { const p = K.odds(b.w, c, T); r.push(p.indexOf(Math.max(...p)) + ':' + Math.round(Math.max(...p) * 12)); } return r; };
+const favourites = (b) => { const T = K.temperature(b.composure), r = []; for (let c = 0; c < 24; c++) {
+    const p = K.odds(b.w, c, T);
+    r.push(p.indexOf(Math.max(...p)) + ':' + Math.round(Math.max(...p) * 12));
+} return r; };
 const changed = (a, b) => b.map((x, i) => x !== a[i] ? i : -1).filter(i => i >= 0);
-
 /* ---------- ranch panel ---------- */
-const nextCup = () => S.week + ((4 - S.week % 4) % 4), rankOf = b => K.RANKS[b.rank], cupFor = w => K.makeCup(S.beast.rank, K.examWeek(w), S.cupSeed + w, K.cupFormat(w));
+const nextCup = () => S.week + ((4 - S.week % 4) % 4), rankOf = (b) => K.RANKS[b.rank], cupFor = (w) => K.makeCup(S.beast.rank, K.examWeek(w), S.cupSeed + w, K.cupFormat(w));
 const CUP_IS = { robin: 'a round robin', knockout: 'a knockout', groups: 'two groups and a final', swiss: 'a Swiss cup' };
 function advice() {
-  const b = S.beast, w = K.wear(b); if (K.cupWeek(S.week)) return [`It is cup week. ${K.examWeek(S.week) ? 'This one is an exam: win all three bouts to go up a rank.' : `This one is ${CUP_IS[K.cupFormat(S.week)]}.`}`, 0];
-  if (w) return [`${esc(b.name)} is worn out. Every week like this costs ${w + 1} weeks of life. Rest it.`, 1]; if (b.stress > 45) return ['Stress is building up. A stressed beast slacks off in drills and panics in bouts.', 1];
-  if (b.rank < 2 && b.taught < 4) return ['From rank C you only get three calls, and from rank B none at all. Start fight school early.', 0]; if (b.left < 14) return [`${esc(b.name)} is slowing down. When its weeks run out it moves to the archive, where it can pass on what it knows.`, 0];
-  return [`Next cup in ${nextCup() - S.week} week${nextCup() - S.week === 1 ? '' : 's'}${K.examWeek(nextCup()) ? ', and it is an exam for the next rank' : ''}. Look at who is entering before you plan.`, 0];
+    const b = S.beast, w = K.wear(b);
+    if (K.cupWeek(S.week))
+        return [`It is cup week. ${K.examWeek(S.week) ? 'This one is an exam: win all three bouts to go up a rank.' : `This one is ${CUP_IS[K.cupFormat(S.week)]}.`}`, 0];
+    if (w)
+        return [`${esc(b.name)} is worn out. Every week like this costs ${w + 1} weeks of life. Rest it.`, 1];
+    if (b.stress > 45)
+        return ['Stress is building up. A stressed beast slacks off in drills and panics in bouts.', 1];
+    if (b.rank < 2 && b.taught < 4)
+        return ['From rank C you only get three calls, and from rank B none at all. Start fight school early.', 0];
+    if (b.left < 14)
+        return [`${esc(b.name)} is slowing down. When its weeks run out it moves to the archive, where it can pass on what it knows.`, 0];
+    return [`Next cup in ${nextCup() - S.week} week${nextCup() - S.week === 1 ? '' : 's'}${K.examWeek(nextCup()) ? ', and it is an exam for the next rank' : ''}. Look at who is entering before you plan.`, 0];
 }
 function draw() {
-  if (!S || !S.beast) return; const b = S.beast, st = K.stage(b), m = Math.floor((S.week - 1) / 4), mo = 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec'.split(',')[m % 12];
-  $('when').textContent = `${mo}, week ${(S.week - 1) % 4 + 1}, year ${Math.floor(m / 12) + 1}`; $('cash').textContent = money(S.cash); $('mute').textContent = muted ? 'Sound off' : 'Sound on';
-  $('strip').innerHTML = `<div class="who"><h2>${esc(b.name)}</h2><span class="stamp">Rank ${rankOf(b)}</span><span>${st.name}, ${Math.max(0, b.left)} weeks left</span></div><div class="gauges">${gauge('Fatigue', b.fatigue, b.fatigue > 55)}${gauge('Stress', b.stress, b.stress > 45)}${gauge('Bond', b.bond)}${gauge('Composure', b.composure)}</div>`;
-  $('tabs').innerHTML = [['week', 'This week'], ['school', 'Fight school'], ['cups', 'Cups'], ['beast', 'Beast'], ['stores', 'Stores']].map(([k, n]) => `<button data-tab="${k}" aria-current="${tab === k}">${n}</button>`).join('');
-  const top = $('page').dataset.tab === tab ? $('page').scrollTop : 0; $('page').dataset.tab = tab; $('page').innerHTML = PAGES[tab](b); $('page').scrollTop = top;
+    if (!S || !S.beast)
+        return;
+    const b = S.beast, st = K.stage(b), m = Math.floor((S.week - 1) / 4), mo = 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec'.split(',')[m % 12];
+    $('when').textContent = `${mo}, week ${(S.week - 1) % 4 + 1}, year ${Math.floor(m / 12) + 1}`;
+    $('cash').textContent = money(S.cash);
+    $('mute').textContent = muted ? 'Sound off' : 'Sound on';
+    $('strip').innerHTML = `<div class="who"><h2>${esc(b.name)}</h2><span class="stamp">Rank ${rankOf(b)}</span><span>${st.name}, ${Math.max(0, b.left)} weeks left</span></div><div class="gauges">${gauge('Fatigue', b.fatigue, b.fatigue > 55)}${gauge('Stress', b.stress, b.stress > 45)}${gauge('Bond', b.bond)}${gauge('Composure', b.composure)}</div>`;
+    $('tabs').innerHTML = [['week', 'This week'], ['school', 'Fight school'], ['cups', 'Cups'], ['beast', 'Beast'], ['stores', 'Stores']].map(([k, n]) => `<button data-tab="${k}" aria-current="${tab === k}">${n}</button>`).join('');
+    const top = $('page').dataset.tab === tab ? $('page').scrollTop : 0;
+    $('page').dataset.tab = tab;
+    $('page').innerHTML = PAGES[tab](b);
+    $('page').scrollTop = top;
 }
 const act = (d, name, text, off, cls = '', extra = '') => `<button class="act ${cls}" data-do="${d}" ${off ? 'disabled' : ''} ${extra}><b>${name}</b>${text}</button>`;
 const PAGES = {
-  week(b) {
-    const [t, w] = advice(), sl = Math.round(K.slackChance(b) * 100), cup = K.cupWeek(S.week), dr = h => K.DRILLS.filter(d => !!d.heavy === h).map(d => act('drill:' + d.id, d.name, `<span>${gains(K.drillPreview(b, d))}</span>`)).join('');
-    return `<p class="tip${w ? ' warn' : ''}">${t}</p>${cup ? `<button class="btn" data-do="cup">Enter the ${K.examWeek(S.week) ? 'rank exam' : 'open cup'}</button>` : ''}
-    <div class="acts">${act('rest', 'Rest', '<span>Fatigue down 48, stress down 15</span>', 0, 'wide')}</div>
+    week(b) {
+        const [t, w] = advice(), sl = Math.round(K.slackChance(b) * 100), cup = K.cupWeek(S.week), dr = (h) => K.DRILLS.filter(d => !!d.heavy === h).map(d => act('drill:' + d.id, d.name, `<span>${gains(K.drillPreview(b, d))}</span>`)).join('');
+        return `<p class="tip${w ? ' warn' : ''}">${t}</p>${cup ? `<button class="btn" data-do="cup">Enter the ${K.examWeek(S.week) ? 'rank exam' : 'open cup'}</button>` : ''}
+    <div class="acts">${act('rest', 'Rest', '<span>Fatigue down 48, stress down 15</span>', false, 'wide')}</div>
     <div><h3>Light drills</h3><p class="fine">Fatigue up 11, stress up 4.${sl ? ` ${sl}% chance it slacks off.` : ''}</p></div><div class="acts">${dr(false)}</div>
     <div><h3>Heavy drills</h3><p class="fine">Fatigue up 21, stress up 9. Bigger gains, one stat slips.</p></div><div class="acts">${dr(true)}</div>`;
-  },
-  school(b) {
-    const arch = S.archive.map((a, i) => `<option value="${i}" ${partner == i ? 'selected' : ''}>${esc(a.name)}, retired at rank ${rankOf(a)}</option>`).join('');
-    return `<p>${K.CONTROL[Math.min(5, b.rank)] === 'full' ? 'You still drive in cups, but not from rank C.' : K.CONTROL_TEXT[K.CONTROL[b.rank]]} This chart is what ${esc(b.name)} would do on its own. Higher composure makes it stick to the plan.</p>${mindChart(b, fresh)}
+    },
+    school(b) {
+        const arch = S.archive.map((a, i) => `<option value="${i}" ${+partner === i ? 'selected' : ''}>${esc(a.name)}, retired at rank ${rankOf(a)}</option>`).join('');
+        return `<p>${K.CONTROL[Math.min(5, b.rank)] === 'full' ? 'You still drive in cups, but not from rank C.' : K.CONTROL_TEXT[K.CONTROL[b.rank]]} This chart is what ${esc(b.name)} would do on its own. Higher composure makes it stick to the plan.</p>${mindChart(b, fresh)}
     <div><h3>Spar</h3><p class="fine">Takes a week. Composure up 4, a little Aim, Speed and Guard.</p></div>
     <label class="fine">Sparring partner<select id="partner"><option value="random">Someone at your rank</option><option value="cup" ${partner === 'cup' ? 'selected' : ''}>A stand-in for your next cup rival</option>${arch}</select></label>
     <div class="acts">${act('spar:drive', 'You drive', '<span>It copies the choices you make</span>')}${act('spar:watch', 'It drives', '<span>Watch, then praise or correct it</span>')}</div>
     <div><h3>Lessons</h3><p class="fine">Quick to teach, light on fatigue. They shift a whole habit at once.</p></div><div class="acts">${K.LESSONS.map(l => act('lesson:' + l.id, l.name, `<span>${l.text}</span>`)).join('')}</div>`;
-  },
-  cups(b) {
-    const w = nextCup(), c = cupFor(w), here = w === S.week, max = Math.max(...K.STATS.map(k => Math.max(b.stats[k], ...c.foes.map(f => f.stats[k]))));
-    return `<h2>${c.exam ? 'Rank ' + rankOf(b) + ' exam' : 'Rank ' + rankOf(b) + ' open cup'}</h2>${c.exam ? '' : `<p><b>${K.CUPS[c.format].name}.</b> ${K.CUPS[c.format].text}</p>`}<p>${c.exam ? (b.rank === 5 ? 'Win all three bouts to become root champion.' : `Win all three bouts to reach rank ${K.RANKS[b.rank + 1]}.`) : `Second place, or any two wins, earns ${money(Math.round(K.PRIZE[b.rank] * .45))}.`} First prize ${money(K.PRIZE[b.rank])}. ${K.CONTROL_TEXT[K.CONTROL[b.rank]]}</p>
+    },
+    cups(b) {
+        const w = nextCup(), c = cupFor(w), here = w === S.week, max = Math.max(...K.STATS.map(k => Math.max(b.stats[k], ...c.foes.map(f => f.stats[k]))));
+        return `<h2>${c.exam ? 'Rank ' + rankOf(b) + ' exam' : 'Rank ' + rankOf(b) + ' open cup'}</h2>${c.exam ? '' : `<p><b>${K.CUPS[c.format].name}.</b> ${K.CUPS[c.format].text}</p>`}<p>${c.exam ? (b.rank === 5 ? 'Win all three bouts to become root champion.' : `Win all three bouts to reach rank ${K.RANKS[b.rank + 1]}.`) : `Second place, or any two wins, earns ${money(Math.round(K.PRIZE[b.rank] * .45))}.`} First prize ${money(K.PRIZE[b.rank])}. ${K.CONTROL_TEXT[K.CONTROL[b.rank]]}</p>
     ${here ? '<button class="btn" data-do="cup">Enter now</button>' : `<p class="tip">Starts in ${w - S.week} week${w - S.week === 1 ? '' : 's'}. A cup adds up to 28 fatigue, so arrive rested.</p>`}
     <h3>Who is entering</h3>${c.foes.map(f => { const s = K.STYLES[f.style], best = K.STATS.slice().sort((x, y) => f.stats[y] - f.stats[x]); return `<div class="foe"><img alt="" src="${Stage.portrait(f)}"><div><b>${f.name}</b> (${K.kindName(f)}), kept by ${f.keeper}<p><b>${s[0]}.</b> ${s[1]} ${s[2]}</p><p class="fine">Strong ${K.STAT_INFO[best[0]][0]} (${f.stats[best[0]]}), weak ${K.STAT_INFO[best[5]][0]} (${f.stats[best[5]]})</p></div></div>`; }).join('')}
     <div><h3>${esc(b.name)} against the field</h3><p class="fine">The red mark is the entrants' average.</p></div>${statRows(b, max, k => c.foes.reduce((s, f) => s + f.stats[k], 0) / c.foes.length)}`;
-  },
-  beast(b) {
-    const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature], all = Array.from({ length: K.techCount(b) }, (_, i) => K.techOf(b, i)), using = K.loadout(b).flat().filter(Boolean).map(t => t.i), sub = K.subOf(b), pure = K.isPure(b);
-    const move = t => { const has = b.techs.includes(t.i), can = K.canStudy(b, t.i), on = using.includes(t.i), info = `<span>${K.BANDS[t.band]}, ${t.slot === 'q' ? 'quick' : 'big'}, ${t.kind === 'F' ? 'Force' : 'Logic'}${t.tag ? ', ' + K.TAG_TEXT[t.tag] : ''}</span>`;
-      return has ? act('equip:' + t.i, t.name, info + `<span class="${on ? 'up' : ''}">${on ? 'In use' : 'Known. Tap to use this one'}</span>`, false, '', `aria-pressed="${on}"`) : act('study:' + t.i, t.name, info + `<span>${can ? 'Ready to learn' : 'Needs ' + t.need + ' ' + K.STAT_INFO[t.needStat][0]}</span>`, !can || S.cash < 200); };
-    return `<div><h3>${K.kindName(b)}</h3><p>Type ${F.name}: ${F.blurb.toLowerCase().replace(/\.$/, '').split('. ')[0]}. ${pure ? 'No subtype, so it starts calmer and grows true to type.' : `Subtype ${K.subName(sub)}: ${K.THEMES[sub] ? K.THEMES[sub].blurb.toLowerCase().replace(/\.$/, '') : K.FAMILIES[sub].blurb.toLowerCase().split('. ')[0].replace(/\.$/, '')}.`}</p></div><p class="fine">${b.parents ? 'Merged from' : 'Found in'} ${esc(b.file)}. ${X.name} strain. Generation ${b.gen}. ${N[0]}: ${N[1]}. ${count(b.wins, 'win')}, ${b.losses} lost, ${b.draws ? `${b.draws} drawn, ` : ''}${count(b.cups, 'cup')}.</p><div><h3>Stats</h3><p class="fine">The letter is how fast it grows, from A down to E. Type counts for two thirds, subtype for one third.</p></div>${statRows(b, Math.max(260, ...Object.values(b.stats)), null, true)}
+    },
+    beast(b) {
+        const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature], all = Array.from({ length: K.techCount(b) }, (_, i) => K.techOf(b, i)), using = K.loadout(b).flat().filter(t => t !== null).map(t => t.i), sub = K.subOf(b), pure = K.isPure(b);
+        const move = (t) => {
+            const has = b.techs.includes(t.i), can = K.canStudy(b, t.i), on = using.includes(t.i), info = `<span>${K.BANDS[t.band]}, ${t.slot === 'q' ? 'quick' : 'big'}, ${t.kind === 'F' ? 'Force' : 'Logic'}${t.tag ? ', ' + K.TAG_TEXT[t.tag] : ''}</span>`;
+            return has ? act('equip:' + t.i, t.name, info + `<span class="${on ? 'up' : ''}">${on ? 'In use' : 'Known. Tap to use this one'}</span>`, false, '', `aria-pressed="${on}"`) : act('study:' + t.i, t.name, info + `<span>${can ? 'Ready to learn' : 'Needs ' + t.need + ' ' + K.STAT_INFO[t.needStat][0]}</span>`, !can || S.cash < 200);
+        };
+        return `<div><h3>${K.kindName(b)}</h3><p>Type ${F.name}: ${F.blurb.toLowerCase().replace(/\.$/, '').split('. ')[0]}. ${pure ? 'No subtype, so it starts calmer and grows true to type.' : `Subtype ${K.subName(sub)}: ${K.THEMES[sub] ? K.THEMES[sub].blurb.toLowerCase().replace(/\.$/, '') : K.FAMILIES[sub].blurb.toLowerCase().split('. ')[0].replace(/\.$/, '')}.`}</p></div><p class="fine">${b.parents ? 'Merged from' : 'Found in'} ${esc(b.file)}. ${X.name} strain. Generation ${b.gen}. ${N[0]}: ${N[1]}. ${count(b.wins, 'win')}, ${b.losses} lost, ${b.draws ? `${b.draws} drawn, ` : ''}${count(b.cups, 'cup')}.</p><div><h3>Stats</h3><p class="fine">The letter is how fast it grows, from A down to E. Type counts for two thirds, subtype for one third.</p></div>${statRows(b, Math.max(260, ...Object.values(b.stats)), null, true)}
     <div><h3>Techniques</h3><p class="fine">A study trip takes 2 weeks and 200 cr, and always works if it meets the requirement. One quick and one big move can be in use at each distance.</p></div>
     <div class="acts">${all.slice(0, 8).map(move).join('')}</div>${pure ? '' : `<div><h3>${K.subName(sub)} moves</h3><p class="fine">From its subtype.</p></div><div class="acts">${all.slice(8).map(move).join('')}</div>`}
     <div class="row"><button class="btn" data-do="share">Save as a creature file</button><button class="btn alt" data-do="retire">Move to the archive</button></div><p class="fine">Send the file to a friend, or enter it in a <a href="../kilobeast-tournament/" target="_blank" rel="noopener">tournament</a>. ${esc(b.name)} stays here too.</p>`;
-  },
-  stores(b) {
-    return `<div><h3>Monthly food</h3><p class="fine">Served in the first week of every month.</p></div><div class="acts">${Object.entries(K.FOODS).map(([k, f]) => act('food:' + k, f.name, `<span>${f.text} ${f.stress > 0 ? 'Stress up ' + f.stress : 'Stress down ' + -f.stress}. ${money(f.cost)}</span>`, 0, '', `aria-pressed="${S.food === k}"`)).join('')}</div>
+    },
+    stores(b) {
+        return `<div><h3>Monthly food</h3><p class="fine">Served in the first week of every month.</p></div><div class="acts">${Object.entries(K.FOODS).map(([k, f]) => act('food:' + k, f.name, `<span>${f.text} ${f.stress > 0 ? 'Stress up ' + f.stress : 'Stress down ' + -f.stress}. ${money(f.cost)}</span>`, false, '', `aria-pressed="${S.food === k}"`)).join('')}</div>
     <div><h3>Items</h3><p class="fine">One a week.${S.itemUsed ? ' Already used this week.' : ''}</p></div>${Object.entries(K.ITEMS).map(([k, it]) => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><b>${it.name}</b><p class="fine">${it.text}. You have ${S.items[k] || 0}.</p></div><div class="row" style="flex-wrap:nowrap"><button class="btn alt" data-do="buy:${k}" ${S.cash < it.cost ? 'disabled' : ''}>${it.cost} cr</button><button class="btn" data-do="use:${k}" ${!S.items[k] || S.itemUsed || (it.max && (b.tapes || 0) >= it.max) ? 'disabled' : ''}>Use</button></div></div>`).join('')}
     <h3>Archive</h3>${S.archive.length ? S.archive.map(a => `<div class="kept"><img alt="" src="${Stage.portrait(a)}"><div><b>${esc(a.name)}</b><p class="fine">${K.kindName(a)}, rank ${rankOf(a)}, generation ${a.gen}${a.guest ? `. Visiting${a.keeper ? ' from ' + esc(a.keeper) : ''}` : ''}</p></div><button class="btn alt" data-do="${a.guest ? 'sendHome' : 'share'}:${esc(a.id)}" aria-label="${a.guest ? 'Send home' : 'Save the file of'} ${esc(a.name)}">${a.guest ? 'Send home' : 'Save file'}</button></div>`).join('') + '<p class="fine">When this beast retires you can merge two from the archive.</p>' : '<p>Empty. Retired beasts live here. They can spar with later ones, and two can be merged into a new beast that keeps some of their stats and instincts.</p>'}
     <div class="row"><button class="btn alt" data-do="bring">Bring in a creature file</button></div>`;
-  },
+    },
 };
 const statRows = (b, max, avg, letters) => `<div style="display:grid;gap:6px">${K.STATS.map(k => `<div class="stat" title="${K.STAT_INFO[k][1]}"><span>${K.STAT_INFO[k][0]}${letters ? ` <b class="gr">${K.gradeLetter(b, k)}</b>` : ''}</span><i><b style="width:${b.stats[k] / max * 100}%"></b>${avg ? `<u style="left:${avg(k) / max * 100}%"></u>` : ''}</i><em>${b.stats[k]}</em></div>`).join('')}</div>`;
-
 /* ---------- the week loop ---------- */
 async function nextWeek(n = 1) {
-  S.week += n; S.itemUsed = false; const b = S.beast; fresh = fresh || [];
-  if (b.left <= 0) { save(); return endLife(); }
-  if ((S.week - 1) % 4 === 0 || (n > 1 && (S.week - 2) % 4 === 0)) { let f = S.food; if (S.cash < K.FOODS[f].cost) f = 'scraps'; S.cash = Math.max(0, S.cash - K.FOODS[f].cost); const like = K.feed(b, f); if (like) S.seen['likes' + b.id] = f; save(); draw(); await Stage.perform('eat', 1.5); toast(`${b.name} had ${K.FOODS[f].name.toLowerCase()}${like ? ' and loved it' : ''}.`); }
-  save(); draw();
+    S.week += n;
+    S.itemUsed = false;
+    const b = S.beast;
+    if (b.left <= 0) {
+        save();
+        return endLife();
+    }
+    if ((S.week - 1) % 4 === 0 || (n > 1 && (S.week - 2) % 4 === 0)) {
+        let f = S.food;
+        if (S.cash < K.FOODS[f].cost)
+            f = 'scraps';
+        S.cash = Math.max(0, S.cash - K.FOODS[f].cost);
+        const like = K.feed(b, f);
+        if (like)
+            S.seen['likes' + b.id] = f;
+        save();
+        draw();
+        await Stage.perform('eat', 1.5);
+        toast(`${b.name} had ${K.FOODS[f].name.toLowerCase()}${like ? ' and loved it' : ''}.`);
+    }
+    save();
+    draw();
 }
-const wearNote = x => x ? ` It is overworked and lost ${x} extra week${x > 1 ? 's' : ''} of life.` : '';
-async function week(kind, secs, fn) { if (busy) return; busy = true; body.classList.add('busy'); await Stage.perform(kind, secs); const m = fn(); draw(); if (m) toast(m); await nextWeek(m && m.weeks || 1); busy = false; body.classList.remove('busy'); }
+const wearNote = (x) => x ? ` It is overworked and lost ${x} extra week${x > 1 ? 's' : ''} of life.` : '';
+async function week(kind, secs, fn) { if (busy)
+    return; busy = true; body.classList.add('busy'); await Stage.perform(kind, secs); const m = fn(); draw(); if (m)
+    toast(m); await nextWeek(); busy = false; body.classList.remove('busy'); }
 const DO = {
-  drill(id) { return week(id, 2.1, () => { const b = S.beast, r = K.doDrill(b, id); Stage.react(r.res === 'great' ? 'cheer' : r.res === 'slack' ? 'no' : 'idle', 1.3); r.res === 'great' ? sfx.good() : r.res === 'slack' ? sfx.bad() : sfx.tap(); const g = Object.entries(r.gained).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${K.STAT_INFO[k][0]}`).join(', '); return ({ great: 'Brilliant session. ', slack: 'It slacked off. ', ok: '' })[r.res] + g + '.' + wearNote(r.extra); }); },
-  rest() { return week('rest', 1.8, () => 'Slept all week.' + wearNote(K.doRest(S.beast).extra)); },
-  lesson(id) { return week('lesson', 2.1, () => { const a = favourites(S.beast), r = K.doLesson(S.beast, id); fresh = changed(a, favourites(S.beast)); sfx.good(); return `Lesson learned: ${K.LESSONS.find(l => l.id === id).name.toLowerCase()}.` + wearNote(r.extra); }); },
-  async study(i) { if (busy) return; busy = true; S.cash -= 200; await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}.` + wearNote(r.extra)); await nextWeek(2); busy = false; },
-  equip(i) { K.equip(S.beast, +i); save(); draw(); },
-  food(k) { S.food = k; save(); draw(); }, buy(k) { const it = K.ITEMS[k]; if (S.cash < it.cost) return; S.cash -= it.cost; S.items[k] = (S.items[k] || 0) + 1; sfx.tap(); save(); draw(); },
-  use(k) { const b = S.beast, it = K.ITEMS[k]; if (!S.items[k] || S.itemUsed || busy) return; if (it.max) { if ((b.tapes || 0) >= it.max) return; b.tapes = (b.tapes || 0) + 1; } S.items[k]--; S.itemUsed = true; it.use(b); Stage.react('cheer', 1.2); sfx.good(); toast(it.text + '.'); save(); draw(); },
-  mute() { muted = !muted; try { localStorage.setItem('kilobeast-mute', muted ? 1 : ''); } catch { } $('mute').textContent = muted ? 'Sound off' : 'Sound on'; }, help,
-  async retire() { if (busy) return; const v = await ask(`<h2>Move ${esc(S.beast.name)} to the archive?</h2><p>It stops training and competing for good. It can still spar, and you can merge it with another archived beast.</p><div class="row"><button class="btn" data-ok="1">Archive it</button><button class="btn alt" data-ok="">Keep raising it</button></div>`); if (v) endLife(true); },
-  cup: runCup, spar: runSpar, pick() { bringOnly = false; $('filePick').value = ''; $('filePick').click(); }, bring() { bringOnly = true; $('filePick').value = ''; $('filePick').click(); }, share, sendHome, stray, note, cont() { S = readLocal(); enter(); }, mergeUi,
-  async fresh() { const v = await ask('<h2>Start over?</h2><p>Your saved pasture and archive will be replaced.</p><div class="row"><button class="btn" data-ok="1">Start over</button><button class="btn alt" data-ok="">Go back</button></div>'); if (v) { S = null; try { localStorage.removeItem(KEY); } catch { } drawTitle(); } },
+    drill(id) { return week(id, 2.1, () => { const b = S.beast, r = K.doDrill(b, id); Stage.react(r.res === 'great' ? 'cheer' : r.res === 'slack' ? 'no' : 'idle', 1.3); r.res === 'great' ? sfx.good() : r.res === 'slack' ? sfx.bad() : sfx.tap(); const g = statsOf(r.gained).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${K.STAT_INFO[k][0]}`).join(', '); return ({ great: 'Brilliant session. ', slack: 'It slacked off. ', ok: '' })[r.res] + g + '.' + wearNote(r.extra); }); },
+    rest() { return week('rest', 1.8, () => 'Slept all week.' + wearNote(K.doRest(S.beast).extra)); },
+    lesson(id) { return week('lesson', 2.1, () => { const a = favourites(S.beast), r = K.doLesson(S.beast, id); fresh = changed(a, favourites(S.beast)); sfx.good(); return `Lesson learned: ${K.LESSONS.find(l => l.id === id).name.toLowerCase()}.` + wearNote(r.extra); }); },
+    async study(i) { if (busy)
+        return; busy = true; S.cash -= 200; await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}.` + wearNote(r.extra)); await nextWeek(2); busy = false; },
+    equip(i) { K.equip(S.beast, +i); save(); draw(); },
+    food(k) { S.food = k; save(); draw(); }, buy(k) { const it = K.ITEMS[k]; if (S.cash < it.cost)
+        return; S.cash -= it.cost; S.items[k] = (S.items[k] || 0) + 1; sfx.tap(); save(); draw(); },
+    use(k) { const b = S.beast, it = K.ITEMS[k]; if (!S.items[k] || S.itemUsed || busy)
+        return; if (it.max) {
+        if ((b.tapes || 0) >= it.max)
+            return;
+        b.tapes = (b.tapes || 0) + 1;
+    } S.items[k]--; S.itemUsed = true; it.use(b); Stage.react('cheer', 1.2); sfx.good(); toast(it.text + '.'); save(); draw(); },
+    mute() { muted = !muted; try {
+        localStorage.setItem('kilobeast-mute', muted ? '1' : '');
+    }
+    catch { } $('mute').textContent = muted ? 'Sound off' : 'Sound on'; }, help,
+    async retire() { if (busy)
+        return; const v = await ask(`<h2>Move ${esc(S.beast.name)} to the archive?</h2><p>It stops training and competing for good. It can still spar, and you can merge it with another archived beast.</p><div class="row"><button class="btn" data-ok="1">Archive it</button><button class="btn alt" data-ok="">Keep raising it</button></div>`); if (v)
+        endLife(true); },
+    cup: runCup, spar: runSpar, pick() { bringOnly = false; $('filePick').value = ''; $('filePick').click(); }, bring() { bringOnly = true; $('filePick').value = ''; $('filePick').click(); }, share, sendHome, stray, note, cont() { S = readLocal(); enter(); }, mergeUi,
+    async fresh() { const v = await ask('<h2>Start over?</h2><p>Your saved pasture and archive will be replaced.</p><div class="row"><button class="btn" data-ok="1">Start over</button><button class="btn alt" data-ok="">Go back</button></div>'); if (v) {
+        S = null;
+        try {
+            localStorage.removeItem(KEY);
+        }
+        catch { }
+        drawTitle();
+    } },
 };
 function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p class="fine">In a bout: left and right arrows move, down covers, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
-
-/* ---------- bouts ---------- */
 let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
-  return new Promise(res => { bout = new K.Bout(S.beast, foe, { control }); speed = 1; acc = -1.2; holding = {}; lastCtl = ''; fightEnd = res; body.dataset.view = 'fight'; $('fight').hidden = false; $('feed').textContent = control === 'full' ? '' : K.CONTROL_TEXT[control]; Stage.startBout(bout, foe, rank); Stage.tick(0); Stage.snapCam(); drawControls(); drawBars(); sfx.cry(foe); });
+    return new Promise(res => { bout = new K.Bout(S.beast, foe, { control }); speed = 1; acc = -1.2; holding = {}; lastCtl = ''; fightEnd = res; body.dataset.view = 'fight'; $('fight').hidden = false; $('feed').textContent = control === 'full' ? '' : K.CONTROL_TEXT[control]; Stage.startBout(bout, foe, rank); Stage.tick(0); Stage.snapCam(); drawControls(); drawBars(); sfx.cry(foe); });
 }
 function drawBars() {
-  const [a, b] = bout.f, bar = (f, r) => `<div class="bar ${r}"><div><span>${esc(f.m.name)}</span><span>${f.hp}</span></div><i><b style="width:${f.hp / f.max * 100}%"></b></i><i class="c"><b style="width:${f.charge}%"></b></i></div>`;
-  $('bars').innerHTML = bar(a, '') + `<div class="t">${Math.max(0, Math.ceil(K.BOUT - bout.t))}</div>` + bar(b, 'r');
+    const [a, b] = bout.f, bar = (f, r) => `<div class="bar ${r}"><div><span>${esc(f.m.name)}</span><span>${f.hp}</span></div><i><b style="width:${f.hp / f.max * 100}%"></b></i><i class="c"><b style="width:${f.charge}%"></b></i></div>`;
+    $('bars').innerHTML = bar(a, '') + `<div class="t">${Math.max(0, Math.ceil(K.BOUT - bout.t))}</div>` + bar(b, 'r');
 }
 const speeds = () => `<div class="under">${bout.control === 'full' ? '<span class="keys">Arrows move, down covers, Z quick, X big</span>' : ''}${(bout.control === 'full' ? [1] : [1, 2, 4]).map(s => bout.control === 'full' ? '' : `<button data-sp="${s}" aria-pressed="${speed === s}">${s}x</button>`).join('')}${bout.control === 'full' ? '' : '<button data-sp="0">Skip to the result</button>'}</div>`;
 function drawControls() {
-  if (!bout) return; const f = bout.f[0], band = bout.band, [q, b] = f.slots[band], m = bout.mask(f); let sig, html;
-  if (bout.control === 'full') { const at = (t, a, n) => `<button data-hold="${a}" style="background:var(--${K.ACTIONS[a]})" ${t && f.charge >= t.cost ? '' : 'disabled'} class="${bout.input === a ? 'on' : ''}">${t ? t.name : n}<small>${t ? `${Math.round(bout.hitChance(f, t))}% to hit, ${t.cost} charge` : 'nothing at this range'}</small></button>`; html = `<div class="pad"><button data-hold="1" style="background:var(--retreat)">Back off</button><button data-hold="0" style="background:var(--advance)">Move in</button><button data-hold="3" style="background:var(--cover)">Cover up</button>${at(q, 4, 'Quick hit')}${at(b, 5, 'Big hit')}</div><div class="under">${K.BANDS[band]} range</div>`; }
-  else { const p = K.odds(f.m.w, bout.cell(f), f.T, m); html = `<div class="think" aria-label="What it is thinking">${p.map((v, i) => `<span style="width:${v * 100}%;background:var(--${K.ACTIONS[i]})">${v > .17 ? K.ACTION_TEXT[K.ACTIONS[i]] : ''}</span>`).join('')}</div>` + (bout.control === 'calls' ? `<div class="pad calls">${K.ACTIONS.map((a, i) => `<button data-call="${i}" style="background:var(--${a})" ${bout.calls ? '' : 'disabled'}>${K.ACTION_TEXT[a]}</button>`).join('')}</div>` : ''); html += `<div class="under">${bout.control === 'calls' ? `${bout.calls} call${bout.calls === 1 ? '' : 's'} left. ` : ''}</div>`; }
-  html += speeds(); if (html !== lastCtl) { if (document.querySelector('#controls :active') && bout.control === 'full' && lastCtl) { /* keep the pressed button alive */ const n = document.createElement('div'); n.innerHTML = html; const A = $('controls').querySelectorAll('.pad button'), B = n.querySelectorAll('.pad button'); A.forEach((x, i) => { if (x.innerHTML !== B[i].innerHTML) x.innerHTML = B[i].innerHTML; x.disabled = B[i].disabled; }); } else { $('controls').innerHTML = html; } lastCtl = html; }
+    if (!bout)
+        return;
+    const f = bout.f[0], band = bout.band, [q, b] = f.slots[band], m = bout.mask(f);
+    let html;
+    if (bout.control === 'full') {
+        const at = (t, a, n) => `<button data-hold="${a}" style="background:var(--${K.ACTIONS[a]})" ${t && f.charge >= t.cost ? '' : 'disabled'} class="${bout.input === a ? 'on' : ''}">${t ? t.name : n}<small>${t ? `${Math.round(bout.hitChance(f, t))}% to hit, ${t.cost} charge` : 'nothing at this range'}</small></button>`;
+        html = `<div class="pad"><button data-hold="1" style="background:var(--retreat)">Back off</button><button data-hold="0" style="background:var(--advance)">Move in</button><button data-hold="3" style="background:var(--cover)">Cover up</button>${at(q, 4, 'Quick hit')}${at(b, 5, 'Big hit')}</div><div class="under">${K.BANDS[band]} range</div>`;
+    }
+    else {
+        const p = K.odds(f.m.w, bout.cell(f), f.T, m);
+        html = `<div class="think" aria-label="What it is thinking">${p.map((v, i) => `<span style="width:${v * 100}%;background:var(--${K.ACTIONS[i]})">${v > .17 ? K.ACTION_TEXT[K.ACTIONS[i]] : ''}</span>`).join('')}</div>` + (bout.control === 'calls' ? `<div class="pad calls">${K.ACTIONS.map((a, i) => `<button data-call="${i}" style="background:var(--${a})" ${bout.calls ? '' : 'disabled'}>${K.ACTION_TEXT[a]}</button>`).join('')}</div>` : '');
+        html += `<div class="under">${bout.control === 'calls' ? `${bout.calls} call${bout.calls === 1 ? '' : 's'} left. ` : ''}</div>`;
+    }
+    html += speeds();
+    if (html !== lastCtl) {
+        if (document.querySelector('#controls :active') && bout.control === 'full' && lastCtl) { /* keep the pressed button alive */
+            const n = document.createElement('div');
+            n.innerHTML = html;
+            const A = $('controls').querySelectorAll('.pad button'), B = n.querySelectorAll('.pad button');
+            A.forEach((x, i) => { if (x.innerHTML !== B[i].innerHTML)
+                x.innerHTML = B[i].innerHTML; x.disabled = B[i].disabled; });
+        }
+        else {
+            $('controls').innerHTML = html;
+        }
+        lastCtl = html;
+    }
 }
 let uiT = 0;
 function stepFight(dt) {
-  if (!bout) return; if (!bout.over) { acc += dt * (acc < 0 ? 1 : speed); let n = 0; while (acc >= K.DT && !bout.over && n++ < 12) { acc -= K.DT; if (bout.control === 'full' && bout.input < 4) { const h = holding; bout.input = h.q ? 4 : h.b ? 5 : h.c ? 3 : h.l ? 1 : h.r ? 0 : null; } bout.step(); } }
-  for (const e of bout.events.splice(0)) { Stage.boutEvent(e);
-    if (e.e === 'wind') { sfx.wind(e.t.slot === 'b'); $('feed').textContent = `${bout.f[e.i].m.name}: ${e.t.name}`; } if (e.e === 'hit') { const c = e; setTimeout(() => { if (!bout) return; floatText(1 - c.i, c.d + (c.crit ? '!' : ''), c.crit ? 'crit' : c.covered ? 'soft' : ''); c.covered ? sfx.block() : sfx.hit(c.t.slot === 'b'); }, c.t.band ? 170 : 80); } if (e.e === 'miss') { floatText(1 - e.i, 'Miss', 'soft'); sfx.miss(); }
-    if (e.e === 'call') $('feed').textContent = e.ok ? 'It heard you.' : 'It ignored you.'; if (e.e === 'end') { $('feed').textContent = e.how === 'KO' ? 'Knockout' : "Time's up"; if (e.w === K.DRAW) { $('feed').textContent = "Time's up. It is a draw"; sfx.tap(); } else e.w === 0 ? sfx.win() : sfx.bad(); const o = bout; setTimeout(() => finishFight(o), 2300); } }
-  uiT += dt; if (uiT > .1) { uiT = 0; drawBars(); drawControls(); }
+    if (!bout)
+        return;
+    if (!bout.over) {
+        acc += dt * (acc < 0 ? 1 : speed);
+        let n = 0;
+        while (acc >= K.DT && !bout.over && n++ < 12) {
+            acc -= K.DT;
+            if (bout.control === 'full' && (bout.input === null || bout.input < 4)) {
+                const h = holding;
+                bout.input = h.q ? 4 : h.b ? 5 : h.c ? 3 : h.l ? 1 : h.r ? 0 : null;
+            }
+            bout.step();
+        }
+    }
+    for (const e of bout.events.splice(0)) {
+        Stage.boutEvent(e);
+        if (e.e === 'wind') {
+            sfx.wind(e.t.slot === 'b');
+            $('feed').textContent = `${bout.f[e.i].m.name}: ${e.t.name}`;
+        }
+        if (e.e === 'hit') {
+            const c = e;
+            setTimeout(() => { if (!bout)
+                return; floatText(1 - c.i, `${c.d}${c.crit ? '!' : ''}`, c.crit ? 'crit' : c.covered ? 'soft' : ''); c.covered ? sfx.block() : sfx.hit(c.t.slot === 'b'); }, c.t.band ? 170 : 80);
+        }
+        if (e.e === 'miss') {
+            floatText(1 - e.i, 'Miss', 'soft');
+            sfx.miss();
+        }
+        if (e.e === 'call')
+            $('feed').textContent = e.ok ? 'It heard you.' : 'It ignored you.';
+        if (e.e === 'end') {
+            $('feed').textContent = e.how === 'KO' ? 'Knockout' : "Time's up";
+            if (e.w === K.DRAW) {
+                $('feed').textContent = "Time's up. It is a draw";
+                sfx.tap();
+            }
+            else
+                e.w === 0 ? sfx.win() : sfx.bad();
+            const o = bout;
+            setTimeout(() => finishFight(o), 2300);
+        }
+    }
+    uiT += dt;
+    if (uiT > .1) {
+        uiT = 0;
+        drawBars();
+        drawControls();
+    }
 }
-function finishFight(o) { if (bout !== o || !fightEnd) return; const done = fightEnd; fightEnd = null; bout = null; Stage.endBout(); $('fight').hidden = true; body.dataset.view = 'ranch'; $('floaters').innerHTML = ''; done(o); }
+function finishFight(o) { if (bout !== o || !fightEnd)
+    return; const done = fightEnd; fightEnd = null; bout = null; Stage.endBout(); $('fight').hidden = true; body.dataset.view = 'ranch'; $('floaters').innerHTML = ''; done(o); }
 const vs = (f, line) => ask(`<div class="foe" style="border:0"><img alt="" src="${Stage.portrait(f)}"><div><h2>${esc(f.name)}</h2><p>${line}</p></div></div><div class="row"><button class="btn" data-ok="1">Start the bout</button></div>`);
 // Every cup is shown on the same screen as the tournament page. The rivals' own matches are played out too, and only
 // yours are fought here. An exam is three set bouts, one a round.
-const cupScreen = html => new Promise(res => { modalDone = v => { modalDone = null; $('cup').hidden = true; res(v); }; $('cup').innerHTML = `<div>${html}</div>`; $('cup').hidden = false; $('cup').scrollTop = 0; $('cup').querySelector('[data-ok]').focus({ preventScroll: true }); });
+const cupScreen = (html) => new Promise(res => { modalDone = () => { modalDone = null; $('cup').hidden = true; res(); }; $('cup').innerHTML = `<div>${html}</div>`; $('cup').hidden = false; $('cup').scrollTop = 0; $('cup').querySelector('[data-ok]').focus({ preventScroll: true }); });
 function examCup(foes, official) {
-  const matches = foes.map((f, i) => { const told = official[i]; return { no: i, round: i, a: 0, b: i + 1, from: [-1, -1], decide: true, winner: told ? told[told.length - 1] ? i + 1 : 0 : undefined }; });
-  return { format: 'exam', groups: null, matches, rounds: matches.map((m, i) => ({ name: `Bout ${i + 1}`, stage: 'league', list: [m] })), champion: official.length === 3 && official.every(w => !w[w.length - 1]) ? 0 : null };
+    const matches = foes.map((_, i) => { const told = official[i]; return { no: i, round: i, a: 0, b: i + 1, from: [-1, -1], decide: true, winner: told ? told[told.length - 1] ? i + 1 : 0 : null, seed: 0, games: [], score: [0, 0], margin: 0 }; });
+    return { format: 'exam', groups: null, matches, rounds: matches.map((m, i) => ({ name: `Bout ${i + 1}`, stage: 'league', list: [m] })), champion: official.length === 3 && official.every(w => !w[w.length - 1]) ? 0 : null };
 }
 async function runCup() {
-  if (busy || !K.cupWeek(S.week)) return; busy = true;
-  const b = S.beast, week = S.week, cup = cupFor(week), all = [b, ...cup.foes], ctl = K.CONTROL[b.rank], official = [], margins = [], from = b.rank, title = cup.exam ? `Rank ${rankOf(b)} exam` : K.CUPS[cup.format].name; let wins = 0, draws = 0, bouts = 0, news = '', sofar = [], health = 0;
-  const work = () => cup.exam ? examCup(cup.foes, official) : Cup.playCup({ beasts: all, seed: (S.cupSeed * 131 + week * 7919) >>> 0, format: cup.format, through: 1, official, margins }), board = shown => CupView.board({ cup: c, beasts: all, shown, me: 0, through: 1 });
-  let c = work(), m; const mine = () => c.matches.find(x => (x.a === 0 || x.b === 0) && official[x.no] === undefined);
-  while ((m = mine())) {
-    const first = m.a === 0, f = all[first ? m.b : m.a], s = K.STYLES[f.style];
-    await cupScreen(`<section class="sheet"><h2>${news || title}</h2><p>${bouts ? '' : cup.exam ? 'Win all three bouts to pass. ' : K.CUPS[cup.format].text + ' '}${bouts ? 'Next' : 'First'}, in ${CupView.where(c, m)}: <b>${esc(b.name)}</b> against <b>${esc(f.name)}</b>${sofar.length ? ' again. This match needs a winner' : ''}.</p><div class="foe" style="border:0;padding:0"><img alt="" src="${Stage.portrait(f)}"><div><b>${s[0]}.</b> ${s[1]} ${s[2]}</div></div><div class="row"><button class="btn" data-ok="1">Start the bout</button></div></section>${board(m.no)}`);
-    const o = await fight(f, ctl, from), won = o.over.w === 0, drew = o.over.w === K.DRAW, left = Math.round(o.f[0].hp / o.f[0].max * 100) - Math.round(o.f[1].hp / o.f[1].max * 100);
-    bouts++; drew ? (draws++, b.draws = (b.draws || 0) + 1) : won ? (wins++, b.wins++) : b.losses++; if (ctl === 'full') K.learnFromDemo(b, o.f[0].log, .4); sofar.push(drew ? K.DRAW : won === first ? 0 : 1); health += first ? left : -left; news = drew ? 'A draw' : won ? `${esc(b.name)} won` : `${esc(b.name)} lost`;
-    if (drew && m.decide) continue; official[m.no] = sofar; margins[m.no] = health; sofar = []; health = 0; c = work();
-  }
-  const top = c.champion === 0, final = c.rounds[c.rounds.length - 1], last = final.list[0], second = !top && !cup.exam && (final.stage === 'knockout' ? last.a === 0 || last.b === 0 : Cup.tableOf(c, 0, c.matches.length)[1].id === 0), good = top || second || wins >= 2;
-  const prize = top ? K.PRIZE[from] : good ? Math.round(K.PRIZE[from] * .45) : wins * 40, [tired, stress] = K.LOAD.cup; S.cash += prize; K.tire(b, Math.round(tired * Math.min(1, bouts / 3)), Math.round(stress * Math.min(1, bouts / 3))); if (top) b.cups++;
-  if (good) b.bond = K.clamp(b.bond + 4, 0, 100); if (!wins && !draws) K.tire(b, 0, 6); b.composure = K.clamp(b.composure + 1.5, 0, 100);
-  let t = top ? 'Cup won' : cup.exam ? 'Not this time' : second ? 'Second place' : cup.format === 'knockout' ? 'Knocked out' : 'The cup is over', p = `<p>${count(wins, 'win')}${draws ? ` and ${count(draws, 'draw')}` : ''} from ${count(bouts, 'bout')}. You earned ${money(prize)}.</p>`;
-  if (cup.exam && top) { if (from === 5) { S.champion++; t = 'Root champion'; p = `<p>${esc(b.name)} has nobody left to beat, and it did it without a word from you.</p>` + p; } else { b.rank++; S.best = Math.max(S.best, b.rank); t = 'Promoted to rank ' + rankOf(b); p += `<p><b>${K.CONTROL_TEXT[K.CONTROL[b.rank]]}</b></p>`; } } else if (cup.exam) p += '<p>An exam needs all three wins. The next one is in eight weeks.</p>';
-  Stage.react(good ? 'cheer' : 'no', 3); if (top) sfx.win(); K.passWeek(b); draw();
-  await cupScreen(`<section class="sheet"><h2>${t}</h2>${p}${cup.exam ? '' : CupView.winner(all[c.champion], 'The cup is won by')}<div class="row"><button class="btn" data-ok="1">Finish the week</button></div></section>${board(c.matches.length)}`); await nextWeek(); busy = false;
+    if (busy || !K.cupWeek(S.week))
+        return;
+    busy = true;
+    const b = S.beast, week = S.week, cup = cupFor(week), all = [b, ...cup.foes], ctl = K.CONTROL[b.rank], official = [], margins = [], from = b.rank, title = cup.exam ? `Rank ${rankOf(b)} exam` : K.CUPS[cup.format].name;
+    let wins = 0, draws = 0, bouts = 0, news = '', sofar = [], health = 0;
+    const work = () => cup.exam ? examCup(cup.foes, official) : Cup.playCup({ beasts: all, seed: (S.cupSeed * 131 + week * 7919) >>> 0, format: cup.format, through: 1, official, margins }), board = (shown) => CupView.board({ cup: c, beasts: all, shown, me: 0, through: 1 });
+    let c = work(), m;
+    const mine = () => c.matches.find(x => (x.a === 0 || x.b === 0) && official[x.no] === undefined);
+    while ((m = mine())) {
+        const first = m.a === 0, f = all[first ? m.b : m.a], s = K.STYLES[f.style];
+        await cupScreen(`<section class="sheet"><h2>${news || title}</h2><p>${bouts ? '' : cup.exam ? 'Win all three bouts to pass. ' : K.CUPS[cup.format].text + ' '}${bouts ? 'Next' : 'First'}, in ${CupView.where(c, m)}: <b>${esc(b.name)}</b> against <b>${esc(f.name)}</b>${sofar.length ? ' again. This match needs a winner' : ''}.</p><div class="foe" style="border:0;padding:0"><img alt="" src="${Stage.portrait(f)}"><div><b>${s[0]}.</b> ${s[1]} ${s[2]}</div></div><div class="row"><button class="btn" data-ok="1">Start the bout</button></div></section>${board(m.no)}`);
+        const o = await fight(f, ctl, from), won = o.over.w === 0, drew = o.over.w === K.DRAW, left = Math.round(o.f[0].hp / o.f[0].max * 100) - Math.round(o.f[1].hp / o.f[1].max * 100);
+        bouts++;
+        drew ? (draws++, b.draws = (b.draws || 0) + 1) : won ? (wins++, b.wins++) : b.losses++;
+        if (ctl === 'full')
+            K.learnFromDemo(b, o.f[0].log, .4);
+        sofar.push(drew ? K.DRAW : won === first ? 0 : 1);
+        health += first ? left : -left;
+        news = drew ? 'A draw' : won ? `${esc(b.name)} won` : `${esc(b.name)} lost`;
+        if (drew && m.decide)
+            continue;
+        official[m.no] = sofar;
+        margins[m.no] = health;
+        sofar = [];
+        health = 0;
+        c = work();
+    }
+    const top = c.champion === 0, final = c.rounds[c.rounds.length - 1], last = final.list[0], second = !top && !cup.exam && (final.stage === 'knockout' ? last.a === 0 || last.b === 0 : Cup.tableOf(c, 0, c.matches.length)[1].id === 0), good = top || second || wins >= 2;
+    const prize = top ? K.PRIZE[from] : good ? Math.round(K.PRIZE[from] * .45) : wins * 40, [tired, stress] = K.LOAD.cup;
+    S.cash += prize;
+    K.tire(b, Math.round(tired * Math.min(1, bouts / 3)), Math.round(stress * Math.min(1, bouts / 3)));
+    if (top)
+        b.cups++;
+    if (good)
+        b.bond = K.clamp(b.bond + 4, 0, 100);
+    if (!wins && !draws)
+        K.tire(b, 0, 6);
+    b.composure = K.clamp(b.composure + 1.5, 0, 100);
+    let t = top ? 'Cup won' : cup.exam ? 'Not this time' : second ? 'Second place' : cup.format === 'knockout' ? 'Knocked out' : 'The cup is over', p = `<p>${count(wins, 'win')}${draws ? ` and ${count(draws, 'draw')}` : ''} from ${count(bouts, 'bout')}. You earned ${money(prize)}.</p>`;
+    if (cup.exam && top) {
+        if (from === 5) {
+            S.champion++;
+            t = 'Root champion';
+            p = `<p>${esc(b.name)} has nobody left to beat, and it did it without a word from you.</p>` + p;
+        }
+        else {
+            b.rank++;
+            S.best = Math.max(S.best, b.rank);
+            t = 'Promoted to rank ' + rankOf(b);
+            p += `<p><b>${K.CONTROL_TEXT[K.CONTROL[b.rank]]}</b></p>`;
+        }
+    }
+    else if (cup.exam)
+        p += '<p>An exam needs all three wins. The next one is in eight weeks.</p>';
+    Stage.react(good ? 'cheer' : 'no', 3);
+    if (top)
+        sfx.win();
+    K.passWeek(b);
+    draw();
+    await cupScreen(`<section class="sheet"><h2>${t}</h2>${p}${cup.exam ? '' : CupView.winner(all[c.champion], 'The cup is won by')}<div class="row"><button class="btn" data-ok="1">Finish the week</button></div></section>${board(c.matches.length)}`);
+    await nextWeek();
+    busy = false;
 }
 async function runSpar(mode) {
-  if (busy) return; busy = true; const b = S.beast; let foe; if (partner === 'cup') foe = K.pick(cupFor(nextCup()).foes, Math.random); else if (S.archive[partner]) { foe = JSON.parse(JSON.stringify(S.archive[partner])); foe.fatigue = foe.stress = 0; } else foe = K.rival(b.rank, Math.floor(Math.random() * 1e9));
-  await vs(foe, mode === 'drive' ? 'You are driving. It will copy what you do, so fight the way you want it to fight.' : 'It is on its own. Watch what it does, then talk it over.'); const before = favourites(b), o = await fight(foe, mode === 'drive' ? 'full' : 'none', b.rank), won = o.over.w === 0;
-  if (mode === 'drive') K.learnFromDemo(b, o.f[0].log, 1); else await talk(b, o); const r = K.endSpar(b); fresh = changed(before, favourites(b)); tab = 'school'; draw(); Stage.react(won ? 'cheer' : 'idle', 1.5);
-  await ask(`<h2>${fresh.length ? 'What it took from that' : 'Not much changed'}</h2><p>${fresh.length ? 'Outlined squares shifted.' : 'It already fights like that.'}${wearNote(r.extra)}</p>${mindChart(b, fresh)}<div class="row"><button class="btn" data-ok="1">Finish the week</button></div>`); await nextWeek(); busy = false;
+    if (busy)
+        return;
+    busy = true;
+    const b = S.beast;
+    let foe;
+    if (partner === 'cup')
+        foe = K.pick(cupFor(nextCup()).foes, Math.random);
+    else if (S.archive[+partner]) {
+        foe = JSON.parse(JSON.stringify(S.archive[+partner]));
+        foe.fatigue = foe.stress = 0;
+    }
+    else
+        foe = K.rival(b.rank, Math.floor(Math.random() * 1e9));
+    await vs(foe, mode === 'drive' ? 'You are driving. It will copy what you do, so fight the way you want it to fight.' : 'It is on its own. Watch what it does, then talk it over.');
+    const before = favourites(b), o = await fight(foe, mode === 'drive' ? 'full' : 'none', b.rank), won = o.over.w === 0;
+    if (mode === 'drive')
+        K.learnFromDemo(b, o.f[0].log, 1);
+    else
+        await talk(b, o);
+    const r = K.endSpar(b);
+    fresh = changed(before, favourites(b));
+    tab = 'school';
+    draw();
+    Stage.react(won ? 'cheer' : 'idle', 1.5);
+    await ask(`<h2>${fresh.length ? 'What it took from that' : 'Not much changed'}</h2><p>${fresh.length ? 'Outlined squares shifted.' : 'It already fights like that.'}${wearNote(r.extra)}</p>${mindChart(b, fresh)}<div class="row"><button class="btn" data-ok="1">Finish the week</button></div>`);
+    await nextWeek();
+    busy = false;
 }
 async function talk(b, o) {
-  const f = o.f[0], ms = K.moments(f); if (!ms.length) return; const picks = {};
-  const line = m => { const p = K.cellParts(m.cell), a = ['move in', 'back off', 'build charge', 'cover up', 'go for a quick hit', 'go for a big hit'][m.a], r = []; if (m.dealt) r.push(`dealt ${m.dealt}`); if (m.miss) r.push('missed'); if (m.took) r.push(`took ${m.took}${m.blocked ? ' through cover' : ''}`); return `<b>${Math.floor(m.t)}s.</b> ${K.BANDS[p.band]} range, ${K.CHARGES[p.lvl].toLowerCase()} charge, foe ${p.danger ? 'charged' : 'calm'}. It chose to <b>${a}</b> and ${r.join(' and ')}.`; };
-  $('card').onclick = e => { const t = e.target.closest('[data-rv]'); if (!t) return; const [i, v] = t.dataset.rv.split(':'); picks[i] = v; const c = t.parentNode; c.classList.add('done'); c.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === t)); sfx.tap(); };
-  await ask(`<h2>${`It ${o.over.w === K.DRAW ? 'drew' : o.over.w === 0 ? 'won' : 'lost'}. Talk it over`}</h2><p>Praise a choice to make it more likely, or tell it what to do instead.</p>${ms.map((m, i) => `<div class="moment"><p>${line(m)}</p><div class="chips"><button class="ok" data-rv="${i}:good">Good choice</button>${K.ACTIONS.map((a, k) => k === m.a ? '' : `<button data-rv="${i}:${k}" style="background:var(--${a})">${K.ACTION_TEXT[a]}</button>`).join('')}</div></div>`).join('')}<div class="row"><button class="btn" data-ok="1">That's all</button></div>`);
-  $('card').onclick = null; for (const i in picks) picks[i] === 'good' ? K.review(b, ms[i], 'good') : K.review(b, ms[i], 'bad', +picks[i]);
+    const f = o.f[0], ms = K.moments(f);
+    if (!ms.length)
+        return;
+    const picks = {};
+    const line = (m) => { const p = K.cellParts(m.cell), a = ['move in', 'back off', 'build charge', 'cover up', 'go for a quick hit', 'go for a big hit'][m.a], r = []; if (m.dealt)
+        r.push(`dealt ${m.dealt}`); if (m.miss)
+        r.push('missed'); if (m.took)
+        r.push(`took ${m.took}${m.blocked ? ' through cover' : ''}`); return `<b>${Math.floor(m.t)}s.</b> ${K.BANDS[p.band]} range, ${K.CHARGES[p.lvl].toLowerCase()} charge, foe ${p.danger ? 'charged' : 'calm'}. It chose to <b>${a}</b> and ${r.join(' and ')}.`; };
+    $('card').onclick = e => { const t = e.target.closest('[data-rv]'); if (!t)
+        return; const [i, v] = t.dataset.rv.split(':'); picks[i] = v; const c = t.parentElement; c.classList.add('done'); c.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', `${x === t}`)); sfx.tap(); };
+    await ask(`<h2>${`It ${o.over.w === K.DRAW ? 'drew' : o.over.w === 0 ? 'won' : 'lost'}. Talk it over`}</h2><p>Praise a choice to make it more likely, or tell it what to do instead.</p>${ms.map((m, i) => `<div class="moment"><p>${line(m)}</p><div class="chips"><button class="ok" data-rv="${i}:good">Good choice</button>${K.ACTIONS.map((a, k) => k === m.a ? '' : `<button data-rv="${i}:${k}" style="background:var(--${a})">${K.ACTION_TEXT[a]}</button>`).join('')}</div></div>`).join('')}<div class="row"><button class="btn" data-ok="1">That's all</button></div>`);
+    $('card').onclick = null;
+    for (const i in picks)
+        picks[i] === 'good' ? K.review(b, ms[+i], 'good') : K.review(b, ms[+i], 'bad', +picks[i]);
 }
-
 /* ---------- hatching, retiring, merging ---------- */
 async function endLife(early) {
-  busy = true; const b = S.beast; Stage.react('sleep', 60); sfx.cry(b); await tell(`${esc(b.name)} moves to the archive`, `<p>${early ? 'It takes one last lap of the pasture.' : 'It has slowed down, found a warm sector and settled in.'} ${b.age} weeks, rank ${rankOf(b)}, ${count(b.wins, 'win')}, ${count(b.cups, 'cup')}.</p><p>Nothing is lost. It can spar with whoever comes next, and two archived beasts can be merged.</p>`);
-  S.archive.unshift(b); if (S.archive.length > ROOM) { const g = S.archive.map(a => !!a.guest).lastIndexOf(true); S.archive.splice(g > 0 ? g : S.archive.length - 1, 1); } // visitors leave before your own do
-  S.beast = null; save(); busy = false; body.dataset.view = 'title'; drawTitle();
+    busy = true;
+    const b = S.beast;
+    Stage.react('sleep', 60);
+    sfx.cry(b);
+    await tell(`${esc(b.name)} moves to the archive`, `<p>${early ? 'It takes one last lap of the pasture.' : 'It has slowed down, found a warm sector and settled in.'} ${b.age} weeks, rank ${rankOf(b)}, ${count(b.wins, 'win')}, ${count(b.cups, 'cup')}.</p><p>Nothing is lost. It can spar with whoever comes next, and two archived beasts can be merged.</p>`);
+    S.archive.unshift(b);
+    if (S.archive.length > ROOM) {
+        const g = S.archive.map(a => !!a.guest).lastIndexOf(true);
+        S.archive.splice(g > 0 ? g : S.archive.length - 1, 1);
+    } // visitors leave before your own do
+    S.beast = null;
+    save();
+    busy = false;
+    body.dataset.view = 'title';
+    drawTitle();
 }
-function drawTitle() { // someone is always out in the pasture
-  Stage.low = true; if (!(S && S.beast)) Stage.setBeast(readLocal()?.beast || K.newBeast({ fam: K.pick(['subwoof', 'dogear', 'zipodillo', 'pixmoth', 'reeltail'], Math.random), strain: 'crisp', seed: Math.floor(Math.random() * 1e9) }));
-  const s = S || readLocal(), alive = s && s.beast, merge = s && !alive && s.archive.length > 1; $('titleActions').innerHTML = (alive ? `<button class="btn" data-do="cont">Continue with ${esc(s.beast.name)}</button><button class="btn alt" data-do="fresh">Start over</button>` : `<button class="btn" data-do="pick">Open a file</button>${merge ? '<button class="btn" data-do="mergeUi">Merge two from the archive</button>' : ''}<button class="btn alt" data-do="stray">Find me a stray</button><button class="btn alt" data-do="note">Write a note</button>`);
+function drawTitle() {
+    Stage.low = true;
+    if (!(S && S.beast))
+        Stage.setBeast(readLocal()?.beast || K.newBeast({ fam: K.pick(['subwoof', 'dogear', 'zipodillo', 'pixmoth', 'reeltail'], Math.random), strain: 'crisp', seed: Math.floor(Math.random() * 1e9) }));
+    const s = S || readLocal(), alive = s && s.beast, merge = s && !alive && s.archive.length > 1;
+    $('titleActions').innerHTML = (alive ? `<button class="btn" data-do="cont">Continue with ${esc(alive.name)}</button><button class="btn alt" data-do="fresh">Start over</button>` : `<button class="btn" data-do="pick">Open a file</button>${merge ? '<button class="btn" data-do="mergeUi">Merge two from the archive</button>' : ''}<button class="btn alt" data-do="stray">Find me a stray</button><button class="btn alt" data-do="note">Write a note</button>`);
 }
-const ROOM = 24; let bringOnly = false;
+const ROOM = 24;
+let bringOnly = false;
 /* ---------- creature files: saving, bringing in, sending home ---------- */
 async function share(id) {
-  if (busy || !S) return; const b = id ? S.archive.find(a => a.id === id) : S.beast; if (!b) return; const n = esc(b.name);
-  const v = await ask(`<h2>Save ${n} as a file</h2><p>The file holds its stats, its moves and everything you taught it. A friend can bring ${n} into their own archive, or you can enter it in a tournament.</p><label class="fine">Your name, shown next to ${n} (optional)<input type="text" id="keeperIn" maxlength="16" value="${esc(S.keeper || '')}" autocomplete="off"></label><div class="row"><button class="btn" data-ok="keeperIn">Save the file</button><button class="btn alt" data-ok="cancel">Go back</button></div>`);
-  if (v === null) return; S.keeper = v.trim(); save();
-  try { const url = URL.createObjectURL(new Blob([await K.packCreature(b, S.keeper)], { type: 'application/octet-stream' })), a = document.createElement('a'); a.href = url; a.download = K.fileNameFor(b.name, '.kilo'); body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); sfx.good(); toast(`Saved ${a.download}.`); } catch (e) { toast(e.message); }
+    if (busy || !S)
+        return;
+    const b = id ? S.archive.find(a => a.id === id) : S.beast;
+    if (!b)
+        return;
+    const n = esc(b.name);
+    const v = await ask(`<h2>Save ${n} as a file</h2><p>The file holds its stats, its moves and everything you taught it. A friend can bring ${n} into their own archive, or you can enter it in a tournament.</p><label class="fine">Your name, shown next to ${n} (optional)<input type="text" id="keeperIn" maxlength="16" value="${esc(S.keeper || '')}" autocomplete="off"></label><div class="row"><button class="btn" data-ok="keeperIn">Save the file</button><button class="btn alt" data-ok="cancel">Go back</button></div>`);
+    if (v === null)
+        return;
+    S.keeper = v.trim();
+    save();
+    try {
+        const url = URL.createObjectURL(new Blob([await K.packCreature(b, S.keeper)], { type: 'application/octet-stream' })), a = document.createElement('a');
+        a.href = url;
+        a.download = K.fileNameFor(b.name, '.kilo');
+        body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        sfx.good();
+        toast(`Saved ${a.download}.`);
+    }
+    catch (e) {
+        toast(e.message);
+    }
 }
 async function sendHome(id) {
-  if (busy) return; const b = S.archive.find(a => a.id === id && a.guest); if (!b) return;
-  const v = await ask(`<h2>Send ${esc(b.name)} home?</h2><p>It leaves your archive. You can bring it back with the same file.</p><div class="row"><button class="btn" data-ok="1">Send it home</button><button class="btn alt" data-ok="">Let it stay</button></div>`); if (v) { S.archive.splice(S.archive.indexOf(b), 1); partner = 'random'; save(); draw(); }
+    if (busy)
+        return;
+    const b = S.archive.find(a => a.id === id && a.guest);
+    if (!b)
+        return;
+    const v = await ask(`<h2>Send ${esc(b.name)} home?</h2><p>It leaves your archive. You can bring it back with the same file.</p><div class="row"><button class="btn" data-ok="1">Send it home</button><button class="btn alt" data-ok="">Let it stay</button></div>`);
+    if (v) {
+        S.archive.splice(S.archive.indexOf(b), 1);
+        partner = 'random';
+        save();
+        draw();
+    }
 }
-async function welcome(b) { // a visitor joins the archive; your own beast carries on as before
-  const s = S || readLocal() || K.newGame(), card = JSON.stringify(K.toCard(b)); if (s.archive.some(a => a.guest && JSON.stringify(K.toCard(a)) === card)) return tell(`${esc(b.name)} is already here`, '<p>This exact creature is visiting your archive.</p>');
-  if (s.archive.length >= ROOM) return tell('The archive is full', `<p>It holds ${ROOM}. Send a visitor home first, then bring ${esc(b.name)} in.</p>`);
-  S = s; b.left = Math.max(0, b.span - b.age); S.archive.push(b); save(); sfx.cry(b); if (S.beast && body.dataset.view === 'ranch') draw(); else drawTitle();
-  await ask(`<div class="foe" style="border:0"><img alt="" src="${Stage.portrait(b)}"><div><h2>${esc(b.name)} is visiting</h2><p>${K.kindName(b)}, rank ${rankOf(b)}${b.keeper ? ', raised by ' + esc(b.keeper) : ''}.</p></div></div><p>It is in your archive now. Your creatures can spar with it, and it can be merged with another archived beast.</p><div class="row"><button class="btn" data-ok="1">Continue</button></div>`);
+async function welcome(b) {
+    const s = S || readLocal() || K.newGame(), card = JSON.stringify(K.toCard(b));
+    if (s.archive.some(a => a.guest && JSON.stringify(K.toCard(a)) === card))
+        return tell(`${esc(b.name)} is already here`, '<p>This exact creature is visiting your archive.</p>');
+    if (s.archive.length >= ROOM)
+        return tell('The archive is full', `<p>It holds ${ROOM}. Send a visitor home first, then bring ${esc(b.name)} in.</p>`);
+    S = s;
+    b.left = Math.max(0, b.span - b.age);
+    S.archive.push(b);
+    save();
+    sfx.cry(b);
+    if (S.beast && body.dataset.view === 'ranch')
+        draw();
+    else
+        drawTitle();
+    await ask(`<div class="foe" style="border:0"><img alt="" src="${Stage.portrait(b)}"><div><h2>${esc(b.name)} is visiting</h2><p>${K.kindName(b)}, rank ${rankOf(b)}${b.keeper ? ', raised by ' + esc(b.keeper) : ''}.</p></div></div><p>It is in your archive now. Your creatures can spar with it, and it can be merged with another archived beast.</p><div class="row"><button class="btn" data-ok="1">Continue</button></div>`);
 }
 async function fromFile(file, bring) {
-  if (busy) return; busy = true;
-  try {
-    const no = bring && K.screenFile(file, ['creature']); if (no) { await tell('That is not a creature file', `<p>${esc(no)}</p><p>Someone can make one from the Beast page of their own game.</p>`); return; }
-    const n = 131072, a = new Uint8Array(await file.slice(0, n).arrayBuffer()), taken = S ? S.beast : readLocal()?.beast; let host, why = '';
-    if (K.isCreatureFile(a)) {
-      try { const o = await K.openCreature(a); /* the first part is enough: a real one is far smaller */ host = o.beast; if (K.checkBeast(host).length) why = 'It could not have been raised under the rules. ' + K.checkBeast(host)[0]; } catch (e) { why = e.message; }
-      if (bring || taken) { if (why) await tell(host ? `${esc(host.name)} cannot come in` : 'Nobody could be brought in', `<p>${esc(why)}</p>`); else await welcome(host); return; }
-      const v = await ask(`<h2>${host ? `${esc(host.name)} is saved in this file` : 'This is a creature file'}</h2><p>${why ? esc(why) : `${K.kindName(host)}, rank ${rankOf(host)}${host.keeper ? ', raised by ' + esc(host.keeper) : ''}. You can bring it into your archive.`} ${why ? 'But a file is still a file.' : 'Or you can ignore all that. A file is still a file.'}</p><div class="row">${why ? '' : `<button class="btn" data-ok="1">Bring ${esc(host.name)} in</button>`}<button class="btn${why ? '' : ' alt'}" data-ok="2">Open it like any other file</button><button class="btn alt" data-ok="">Go back</button></div>`);
-      if (!v) return; if (v === '1') { await welcome(host); return; }
-    } else if (bring) { await tell('That is not a creature file', '<p>Creature files end in .kilo. Someone can make one from the Beast page of their own game.</p>'); return; }
-    if (taken) return toast('You already have a beast. Archive it first to open another file.');
-    const m = new Uint8Array(await file.slice(Math.floor(file.size / 2), Math.floor(file.size / 2) + n).arrayBuffer()), all = new Uint8Array(a.length + m.length); all.set(a); all.set(m, a.length);
-    const r = K.readBytes({ name: file.name, size: file.size, mime: file.type, modified: file.lastModified, bytes: all, now: Date.now(), host }); await hatch(K.newBeast({ ...r, file: file.name }), r.subWhy, r.strainWhy);
-  } catch { toast('That file could not be read. Try another one.'); } finally { busy = false; }
+    if (busy)
+        return;
+    busy = true;
+    try {
+        const no = bring && K.screenFile(file, ['creature']);
+        if (no) {
+            await tell('That is not a creature file', `<p>${esc(no)}</p><p>Someone can make one from the Beast page of their own game.</p>`);
+            return;
+        }
+        const n = 131072, a = new Uint8Array(await file.slice(0, n).arrayBuffer()), taken = S ? S.beast : readLocal()?.beast;
+        let host, why = '';
+        if (K.isCreatureFile(a)) {
+            try {
+                const o = await K.openCreature(a); /* the first part is enough: a real one is far smaller */
+                host = o.beast;
+                if (K.checkBeast(host).length)
+                    why = 'It could not have been raised under the rules. ' + K.checkBeast(host)[0];
+            }
+            catch (e) {
+                why = e.message;
+            }
+            if (bring || taken) {
+                if (why)
+                    await tell(host ? `${esc(host.name)} cannot come in` : 'Nobody could be brought in', `<p>${esc(why)}</p>`);
+                else
+                    await welcome(host);
+                return;
+            }
+            const v = await ask(`<h2>${host ? `${esc(host.name)} is saved in this file` : 'This is a creature file'}</h2><p>${why ? esc(why) : `${K.kindName(host)}, rank ${rankOf(host)}${host.keeper ? ', raised by ' + esc(host.keeper) : ''}. You can bring it into your archive.`} ${why ? 'But a file is still a file.' : 'Or you can ignore all that. A file is still a file.'}</p><div class="row">${why ? '' : `<button class="btn" data-ok="1">Bring ${esc(host.name)} in</button>`}<button class="btn${why ? '' : ' alt'}" data-ok="2">Open it like any other file</button><button class="btn alt" data-ok="">Go back</button></div>`);
+            if (!v)
+                return;
+            if (v === '1') {
+                await welcome(host);
+                return;
+            }
+        }
+        else if (bring) {
+            await tell('That is not a creature file', '<p>Creature files end in .kilo. Someone can make one from the Beast page of their own game.</p>');
+            return;
+        }
+        if (taken)
+            return toast('You already have a beast. Archive it first to open another file.');
+        const m = new Uint8Array(await file.slice(Math.floor(file.size / 2), Math.floor(file.size / 2) + n).arrayBuffer()), all = new Uint8Array(a.length + m.length);
+        all.set(a);
+        all.set(m, a.length);
+        const r = K.readBytes({ name: file.name, size: file.size, mime: file.type, modified: file.lastModified, bytes: all, now: Date.now(), host });
+        await hatch(K.newBeast({ ...r, file: file.name }), r.subWhy, r.strainWhy);
+    }
+    catch {
+        toast('That file could not be read. Try another one.');
+    }
+    finally {
+        busy = false;
+    }
 }
 const STRAY = ['holiday_final_FINAL.jpg', 'untitled(14).txt', 'mixtape_side_b.mp3', 'dont_open.exe', 'budget_old.csv', 'backup_of_backup.zip', 'index_copy.html', 'birthday_clip.mov'], STRAYFAM = ['pixmoth', 'dogear', 'subwoof', 'daemote', 'tabulisk', 'zipodillo', 'brackrab', 'reeltail'];
-async function stray() { if (busy) return; busy = true; const i = Math.floor(Math.random() * 8), sd = Math.floor(Math.random() * 4e9); await hatch(K.newBeast({ fam: STRAYFAM[i], sub: Math.random() < .2 ? STRAYFAM[i] : K.pick(K.SUB_KEYS, Math.random), strain: K.pick(['crisp', 'dense', 'sparse', 'legacy', 'tiny', 'vast', 'crisp'], Math.random), seed: sd, file: STRAY[i] })); busy = false; }
-async function note() { if (busy) return; const v = await ask('<h2>Write a note</h2><p>Whatever you write, something will live in it. The same words always hatch the same beast.</p><input type="text" id="noteText" maxlength="400" placeholder="Dear whoever lives here"><div class="row"><button class="btn" data-ok="noteText">Save the note</button><button class="btn alt" data-ok="">Go back</button></div>'); if (v === '' || v == null) return; const by = new TextEncoder().encode(v); busy = true; await hatch(K.newBeast({ ...K.readBytes({ name: 'note.txt', size: by.length, mime: 'text/plain', bytes: by }), file: 'note.txt' })); busy = false; }
+async function stray() { if (busy)
+    return; busy = true; const i = Math.floor(Math.random() * 8), sd = Math.floor(Math.random() * 4e9); await hatch(K.newBeast({ fam: STRAYFAM[i], sub: Math.random() < .2 ? STRAYFAM[i] : K.pick(K.SUB_KEYS, Math.random), strain: K.pick(['crisp', 'dense', 'sparse', 'legacy', 'tiny', 'vast', 'crisp'], Math.random), seed: sd, file: STRAY[i] })); busy = false; }
+async function note() { if (busy)
+    return; const v = await ask('<h2>Write a note</h2><p>Whatever you write, something will live in it. The same words always hatch the same beast.</p><input type="text" id="noteText" maxlength="400" placeholder="Dear whoever lives here"><div class="row"><button class="btn" data-ok="noteText">Save the note</button><button class="btn alt" data-ok="">Go back</button></div>'); if (v === '' || v == null)
+    return; const by = new TextEncoder().encode(v); busy = true; await hatch(K.newBeast({ ...K.readBytes({ name: 'note.txt', size: by.length, mime: 'text/plain', bytes: by }), file: 'note.txt' })); busy = false; }
 async function hatch(b, subWhy, strainWhy) {
-  if (!S) S = readLocal() || K.newGame(); if (S.beast) return; S.food = S.food || 'mix'; body.dataset.view = 'hatch'; Stage.low = true; Stage.setBeast(b); Stage.react('cheer', 2.6); Stage.burst(0, 1.2, .5, 0xffe08a, 34, 7, .2); sfx.good(); setTimeout(() => sfx.cry(b), 500); await wait(900); const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature];
-  const nm = await ask(`<h2>${K.kindName(b)}</h2><p>${F.blurb}</p><p>${K.isPure(b) ? 'It has no subtype. Pure beasts start calmer and grow true to type.' : `Its subtype is <b>${K.subName(K.subOf(b))}</b>${subWhy ? `, because ${esc(subWhy)}` : ''}. That shapes its stats and lets it learn ${K.techCount(b) - 8} ${K.subName(K.subOf(b))} moves.`}</p><p>${b.parents ? `Generation ${b.gen}. It already fights a little like ${esc(b.parents[0])}.` : `${F.name}s live in ${F.from}. Its strain is ${X.name} because ${strainWhy || X.why}.`} ${N[0]}: ${N[1]}.</p><label class="fine">Name<input type="text" id="nameIn" maxlength="16" value="${esc(b.name)}" autocomplete="off"></label><div class="row"><button class="btn" data-ok="nameIn">Take it in</button></div>`, true);
-  b.name = (nm || '').trim() || F.name; S.beast = b; S.cash = Math.max(S.cash, 500); tab = 'week'; fresh = []; const first = !S.seen.help; S.seen.help = 1; save(); Stage.low = false; body.dataset.view = 'ranch'; draw(); if (first) await help();
+    if (!S)
+        S = readLocal() || K.newGame();
+    if (S.beast)
+        return;
+    S.food = S.food || 'mix';
+    body.dataset.view = 'hatch';
+    Stage.low = true;
+    Stage.setBeast(b);
+    Stage.react('cheer', 2.6);
+    Stage.burst(0, 1.2, .5, 0xffe08a, 34, 7, .2);
+    sfx.good();
+    setTimeout(() => sfx.cry(b), 500);
+    await wait(900);
+    const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature];
+    const nm = await ask(`<h2>${K.kindName(b)}</h2><p>${F.blurb}</p><p>${K.isPure(b) ? 'It has no subtype. Pure beasts start calmer and grow true to type.' : `Its subtype is <b>${K.subName(K.subOf(b))}</b>${subWhy ? `, because ${esc(subWhy)}` : ''}. That shapes its stats and lets it learn ${K.techCount(b) - 8} ${K.subName(K.subOf(b))} moves.`}</p><p>${b.parents ? `Generation ${b.gen}. It already fights a little like ${esc(b.parents[0])}.` : `${F.name}s live in ${F.from}. Its strain is ${X.name} because ${strainWhy || X.why}.`} ${N[0]}: ${N[1]}.</p><label class="fine">Name<input type="text" id="nameIn" maxlength="16" value="${esc(b.name)}" autocomplete="off"></label><div class="row"><button class="btn" data-ok="nameIn">Take it in</button></div>`, true);
+    b.name = (nm || '').trim() || F.name;
+    S.beast = b;
+    S.cash = Math.max(S.cash, 500);
+    tab = 'week';
+    fresh = [];
+    const first = !S.seen.help;
+    S.seen.help = 1;
+    save();
+    Stage.low = false;
+    body.dataset.view = 'ranch';
+    draw();
+    if (first)
+        await help();
 }
 async function mergeUi() {
-  if (busy) return; const opt = sel => S_().archive.map((a, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(a.name)}: ${K.kindName(a)}, rank ${rankOf(a)}</option>`).join('');
-  const subs = () => { const l = S_().archive, a = l[$('ma').value], c = l[$('mb').value]; $('ms').innerHTML = K.mergeSubs(a, c).map(k => `<option value="${k}">${k === a.fam ? 'Pure ' + K.subName(k) : K.subName(k)}</option>`).join(''); };
-  const wait4 = ask(`<h2>Merge two beasts</h2><p>The lead passes on its type, most of its instincts and up to two techniques. The second passes on its strain. You choose the subtype from what the pair can offer. Both stay in the archive.</p><label class="fine">Lead<select id="ma">${opt(0)}</select></label><label class="fine">Second<select id="mb">${opt(1)}</select></label><label class="fine">Subtype<select id="ms"></select></label><div class="row"><button class="btn" data-ok="merge">Merge them</button><button class="btn alt" data-ok="">Go back</button></div>`); subs(); $('ma').onchange = $('mb').onchange = subs; const v = await wait4; if (!v) return; const [a, c, sub] = v; if (a === c) return toast('Pick two different beasts.'); S = S_(); busy = true; await hatch(K.merge(S.archive[a], S.archive[c], '', sub)); busy = false;
+    if (busy)
+        return;
+    const picked = (id) => $(id).value;
+    const opt = (sel) => S_().archive.map((a, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(a.name)}: ${K.kindName(a)}, rank ${rankOf(a)}</option>`).join('');
+    const subs = () => { const l = S_().archive, a = l[+picked('ma')], c = l[+picked('mb')]; $('ms').innerHTML = K.mergeSubs(a, c).map(k => `<option value="${k}">${k === a.fam ? 'Pure ' + K.subName(k) : K.subName(k)}</option>`).join(''); };
+    const wait4 = ask(`<h2>Merge two beasts</h2><p>The lead passes on its type, most of its instincts and up to two techniques. The second passes on its strain. You choose the subtype from what the pair can offer. Both stay in the archive.</p><label class="fine">Lead<select id="ma">${opt(0)}</select></label><label class="fine">Second<select id="mb">${opt(1)}</select></label><label class="fine">Subtype<select id="ms"></select></label><div class="row"><button class="btn" data-ok="merge">Merge them</button><button class="btn alt" data-ok="">Go back</button></div>`);
+    subs();
+    $('ma').onchange = $('mb').onchange = subs;
+    const v = await wait4;
+    if (!v)
+        return;
+    const [a, c, sub] = v;
+    if (a === c)
+        return toast('Pick two different beasts.');
+    S = S_();
+    busy = true;
+    await hatch(K.merge(S.archive[+a], S.archive[+c], '', sub));
+    busy = false;
 }
 const count = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const S_ = () => S || readLocal();
-function enter() { if (!S || !S.beast) return; S.food = S.food || 'mix'; Stage.low = false; Stage.setBeast(S.beast); body.dataset.view = 'ranch'; draw(); }
-
+function enter() { if (!S || !S.beast)
+    return; S.food = S.food || 'mix'; Stage.low = false; Stage.setBeast(S.beast); body.dataset.view = 'ranch'; draw(); }
 /* ---------- input ---------- */
 addEventListener('click', e => {
-  const t = e.target.closest('button'); if (!t || t.disabled) return; const d = t.dataset;
-  if (d.ok !== undefined && modalDone) { sfx.tap(); return modalDone(d.ok === 'cancel' ? null : d.ok === 'merge' ? [$('ma').value, $('mb').value, $('ms').value] : $(d.ok) && d.ok.length > 1 ? $(d.ok).value : d.ok); }
-  if (d.tab) { tab = d.tab; sfx.tap(); return draw(); } if (d.call) { bout && bout.call(+d.call); return; } if (d.sp !== undefined) { if (!bout) return; if (d.sp === '0') { if (!bout.over) { const ev = []; while (!bout.over) { bout.step(); ev.push(...bout.events.splice(0)); } bout.events.push(ev.pop()); } } else speed = +d.sp; lastCtl = ''; drawBars(); return drawControls(); }
-  if (d.do) { const [f, a] = d.do.split(':'); if (f !== 'mute') sfx.tap(); DO[f](a); }
+    const t = e.target.closest('button');
+    if (!t || t.disabled)
+        return;
+    const d = t.dataset;
+    if (d.ok !== undefined && modalDone) {
+        sfx.tap();
+        return modalDone(d.ok === 'cancel' ? null : d.ok === 'merge' ? ['ma', 'mb', 'ms'].map(id => $(id).value) : $(d.ok) && d.ok.length > 1 ? $(d.ok).value : d.ok);
+    }
+    if (d.tab) {
+        tab = d.tab;
+        sfx.tap();
+        return draw();
+    }
+    if (d.call) {
+        bout && bout.call(+d.call);
+        return;
+    }
+    if (d.sp !== undefined) {
+        if (!bout)
+            return;
+        if (d.sp === '0') {
+            if (!bout.over) {
+                const ev = [];
+                while (!bout.over) {
+                    bout.step();
+                    ev.push(...bout.events.splice(0));
+                }
+                bout.events.push(ev.pop());
+            }
+        }
+        else
+            speed = +d.sp;
+        lastCtl = '';
+        drawBars();
+        return drawControls();
+    }
+    if (d.do) {
+        const [f, a] = d.do.split(':');
+        if (f !== 'mute')
+            sfx.tap();
+        DO[f](a);
+    }
 });
-$('stage').addEventListener('click', () => { if (busy) Stage.skip(); else if (S && S.beast && body.dataset.view === 'ranch') { sfx.cry(S.beast); Stage.react('cheer', .9); } });
-addEventListener('change', e => { if (e.target.id === 'partner') partner = e.target.value; if (e.target.id === 'filePick' && e.target.files[0]) fromFile(e.target.files[0], bringOnly); });
+$('stage').addEventListener('click', () => { if (busy)
+    Stage.skip();
+else if (S && S.beast && body.dataset.view === 'ranch') {
+    sfx.cry(S.beast);
+    Stage.react('cheer', .9);
+} });
+addEventListener('change', e => { const t = e.target; if (t.id === 'partner')
+    partner = t.value; if (t.id === 'filePick' && t.files[0])
+    fromFile(t.files[0], bringOnly); });
 const HK = { 0: 'r', 1: 'l', 3: 'c', 4: 'q', 5: 'b' }, KEYS = { ArrowLeft: 'l', ArrowRight: 'r', ArrowDown: 'c', a: 'l', d: 'r', s: 'c', z: 'q', x: 'b', j: 'q', k: 'b' };
-const press = (k, on) => { holding[k] = on; if (on && bout && bout.control === 'full' && (k === 'q' || k === 'b')) { bout.input = k === 'q' ? 4 : 5; setTimeout(() => { if (bout && bout.input >= 4 && !holding[k]) bout.input = null; }, 260); } };
-$('controls').addEventListener('pointerdown', e => { const t = e.target.closest('[data-hold]'); if (t && !t.disabled) { e.preventDefault(); press(HK[t.dataset.hold], true); } });
-for (const ev of ['pointerup', 'pointercancel', 'blur']) addEventListener(ev, () => { holding = {}; if (bout && bout.input >= 4 && ev === 'blur') bout.input = null; });
-addEventListener('keydown', e => { if (e.key === 'Enter' && modalDone && e.target.tagName === 'INPUT') { $('card').querySelector('[data-ok]').click(); return; } const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (bout && k) { e.preventDefault(); if (!e.repeat) press(k, true); } });
-addEventListener('keyup', e => { const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k) press(k, false); });
-let drag = 0; addEventListener('dragenter', e => { e.preventDefault(); drag++; body.classList.add('dragging'); }); addEventListener('dragleave', () => { if (--drag <= 0) body.classList.remove('dragging'); }); addEventListener('dragover', e => e.preventDefault());
-addEventListener('drop', e => { e.preventDefault(); drag = 0; body.classList.remove('dragging'); if (e.dataTransfer.files[0]) fromFile(e.dataTransfer.files[0], false); });
-
+const press = (k, on) => { holding[k] = on; if (on && bout && bout.control === 'full' && (k === 'q' || k === 'b')) {
+    bout.input = k === 'q' ? 4 : 5;
+    setTimeout(() => { if (bout && bout.input !== null && bout.input >= 4 && !holding[k])
+        bout.input = null; }, 260);
+} };
+$('controls').addEventListener('pointerdown', e => { const t = e.target.closest('[data-hold]'); if (t && !t.disabled) {
+    e.preventDefault();
+    press(HK[t.dataset.hold], true);
+} });
+for (const ev of ['pointerup', 'pointercancel', 'blur'])
+    addEventListener(ev, () => { holding = {}; if (bout && bout.input !== null && bout.input >= 4 && ev === 'blur')
+        bout.input = null; });
+addEventListener('keydown', e => { if (e.key === 'Enter' && modalDone && e.target.tagName === 'INPUT') {
+    $('card').querySelector('[data-ok]').click();
+    return;
+} const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (bout && k) {
+    e.preventDefault();
+    if (!e.repeat)
+        press(k, true);
+} });
+addEventListener('keyup', e => { const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k)
+    press(k, false); });
+let drag = 0;
+addEventListener('dragenter', e => { e.preventDefault(); drag++; body.classList.add('dragging'); });
+addEventListener('dragleave', () => { if (--drag <= 0)
+    body.classList.remove('dragging'); });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); drag = 0; body.classList.remove('dragging'); const f = e.dataTransfer.files[0]; if (f)
+    fromFile(f, false); });
 /* ---------- start ---------- */
-try { muted = !!localStorage.getItem('kilobeast-mute'); } catch { }
-try { Stage.init($('stage')); Stage.onFrame = stepFight; $('loading').hidden = true; } catch (e) { $('loading').textContent = 'This game needs 3D graphics (WebGL), and this browser has them turned off.'; throw e; }
-drawTitle(); openCloud();
-const hot = window.claude?.hot; hot?.snapshot?.(() => ({ in: !!(S && S.beast) })); const back = d => { if (d && d.in && !S && readLocal()?.beast) DO.cont(); }; hot?.ready ? hot.ready(back) : back(hot?.data);
-window.Game = { get S() { return S; }, set S(v) { S = v; }, get bout() { return bout; }, draw, enter, save, set tab(t) { tab = t; } };
+try {
+    muted = !!localStorage.getItem('kilobeast-mute');
 }
+catch { }
+try {
+    Stage.init($('stage'));
+    Stage.onFrame = stepFight;
+    $('loading').hidden = true;
+}
+catch (e) {
+    $('loading').textContent = 'This game needs 3D graphics (WebGL), and this browser has them turned off.';
+    throw e;
+}
+drawTitle();
+openCloud();
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ in: !!(S && S.beast) }));
+const back = (data) => { const d = data; if (d && d.in && !S && readLocal()?.beast)
+    DO.cont(); };
+hot?.ready ? hot.ready(back) : back(hot?.data);
+const Game = { get S() { return S; }, set S(v) { S = v; }, get bout() { return bout; }, draw, enter, save, set tab(t) { tab = t; } };
+Object.assign(window, { KB: K, Cup, Stage, Game });

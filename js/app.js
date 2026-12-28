@@ -147,7 +147,15 @@ function draw() {
     $('page').innerHTML = PAGES[tab](b);
     $('page').scrollTop = top;
 }
-const noDrills = (b, k) => { const { name } = K.BUILDINGS[k], { cost } = K.nextLevel(S, k); return `<p class="tip warn">${K.FAMILIES[b.fam].name}s need a ${name.toLowerCase()} for drills. Until there is one, ${esc(b.name)} can still rest, explore, study, go to fight school and enter cups.</p><button class="btn" data-do="build:${k}" ${K.canBuild(S, k) ? '' : 'disabled'}>Build the ${name.toLowerCase()} for ${money(cost)}</button>`; };
+const noDrills = (b, k) => { const { name } = K.BUILDINGS[k], { cost } = K.nextLevel(S, k), on = K.offers(S).includes(k); return `<p class="tip warn">${K.FAMILIES[b.fam].name}s need a ${name.toLowerCase()} for drills. Until there is one, ${esc(b.name)} can still rest, explore, study, go to fight school and enter cups.${on ? '' : ` ${wanting(S, k)}`}</p>${on ? `<button class="btn" data-do="build:${k}" ${K.canBuild(S, k) ? '' : 'disabled'}>Build the ${name.toLowerCase()} for ${money(cost)}</button>` : ''}`; };
+// When the builder can next be asked, and what they will want to see.
+const calls = (s) => { const v = K.nextVisit(s.week); return `The builder next calls in ${v.month}, ${v.weeks} week${v.weeks === 1 ? '' : 's'} from now`; };
+const builderSays = (s) => ({
+    open: `<b>The builder is here until the end of ${K.MONTHS[K.monthOf(s.week)]}.</b> They have time for one job.`, done: `<b>The builder has done this visit's job.</b> ${calls(s)}.`,
+    passing: `<b>The builder drove past without stopping.</b> They only call on ranches that have won a cup or an exam in the last ${K.HALF_YEAR} weeks. ${calls(s)}.`,
+    away: `<b>${calls(s)}.</b> ${K.inForm(s) ? 'Keep winning, and they will stop here.' : `They only stop at ranches that have won a cup or an exam in the last ${K.HALF_YEAR} weeks.`} They take one job each visit.`,
+})[K.builder(s)];
+const wanting = (s, k) => { const n = K.nextLevel(s, k); return `It costs ${money(n.cost)}${s.best < n.rank ? `, and you need to have reached rank ${K.RANKS[n.rank]}` : ''}. ${K.builder(s) === 'open' ? '' : `${calls(s)}${K.inForm(s) ? '' : ', if you have won a cup or an exam lately'}.`}`.trim(); };
 const act = (d, name, text, off, cls = '', extra = '') => `<button class="act ${cls}" data-do="${d}" ${off ? 'disabled' : ''} ${extra}><b>${name}</b>${text}</button>`;
 const PAGES = {
     week(b) {
@@ -197,9 +205,9 @@ const PAGES = {
 function ranchPage(s) {
     const plot = (k) => {
         const B = K.BUILDINGS[k], n = K.levelOf(s.ranch, k), next = K.nextLevel(s, k), low = !!next && s.best < next.rank, all = B.levels.length;
-        return `<div class="plot"><div><b>${B.name}</b> <span class="pips" role="img" aria-label="Level ${n} of ${all}">${B.levels.map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span><p class="fine">${n ? `${B.does(n)}.` : B.text}</p>${next ? `<p class="fine"><b>${n ? 'Next' : 'Build it'}:</b> ${B.does(n + 1).replace(/^[A-Z](?=[a-z ])/, c => c.toLowerCase())}.${low ? ` Reach rank ${K.RANKS[next.rank]} first.` : ''}</p>` : ''}</div>${next ? `<button class="btn" data-do="build:${k}" ${K.canBuild(s, k) ? '' : 'disabled'} aria-label="${n ? 'Improve' : 'Build'} the ${B.name.toLowerCase()} for ${money(next.cost)}">${money(next.cost)}</button>` : '<span class="fine">Finished</span>'}</div>`;
+        return `<div class="plot"><div><b>${B.name}</b> <span class="pips" role="img" aria-label="Level ${n} of ${all}">${B.levels.map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span><p class="fine">${n ? `${B.does(n)}.` : B.text}</p>${next ? `<p class="fine"><b>${n ? 'Next' : 'Build it'}:</b> ${B.does(n + 1).replace(/^[A-Z](?=[a-z ])/, c => c.toLowerCase())}.${low ? ` Reach rank ${K.RANKS[next.rank]} first.` : ''}</p>` : ''}</div>${next && !K.offers(s).includes(k) ? `<span class="fine">${money(next.cost)}</span>` : next ? `<button class="btn" data-do="build:${k}" ${K.canBuild(s, k) ? '' : 'disabled'} aria-label="${n ? 'Improve' : 'Build'} the ${B.name.toLowerCase()} for ${money(next.cost)}">${money(next.cost)}</button>` : '<span class="fine">Finished</span>'}</div>`;
     };
-    return `<div><h3>Buildings</h3><p class="fine">They stay when a creature retires, and help every one that comes after it. Building does not take a week. You have ${money(s.cash)}.</p></div>${K.BUILDING_KEYS.filter(k => !K.FACILITIES.includes(k)).map(plot).join('')}
+    return `<div><h3>Buildings</h3><p class="fine">They stay when a creature retires, and help every one that comes after it. Building does not take a week. You have ${money(s.cash)}.</p></div><p class="tip" id="builder">${builderSays(s)}</p>${K.BUILDING_KEYS.filter(k => !K.FACILITIES.includes(k)).map(plot).join('')}
     <div><h3>Facilities</h3><p class="fine">A few types cannot do drills without one.</p></div>${K.FACILITIES.map(plot).join('')}
     <div><h3>Types you can hatch</h3><p class="fine">Earn the locked ones and they will come out of their files. The best rank you have reached is ${K.RANKS[s.best]}. Your barn has room for ${K.SIZES[K.roomIn(s.ranch)].toLowerCase()} creatures and anything smaller.</p></div>${typeList(s)}`;
 }
@@ -208,10 +216,40 @@ const sample = (fam) => ({ ...K.newBeast({ fam, strain: 'crisp', seed: 7 }), id:
 const face = (k, open) => { const img = `<img alt="" src="${Stage.portrait(sample(k))}">`; return open ? img : `<span class="shadow">${img}</span>`; };
 const progress = (s, k) => { const g = K.goalFor(k); return `${g.text}${g.need > 1 ? ` ${Math.min(g.need, g.have(s))} of ${g.need} so far.` : ''}`; };
 const typeList = (s) => K.FILE_FAMS.slice().sort((a, b) => +K.isOpen(s, b) - +K.isOpen(s, a)).map(k => { const open = K.isOpen(s, k); return `<div class="kept">${face(k, open)}<div><b>${K.FAMILIES[k].name}</b><p class="fine">Lives in ${K.FAMILIES[k].from}. ${K.SIZES[K.FAMILIES[k].size]}.${K.FAMILIES[k].needs ? ` Needs a ${K.BUILDINGS[K.FAMILIES[k].needs].name.toLowerCase()} for drills.` : ''}</p>${open ? '' : `<p>${progress(s, k)}</p>`}</div><span class="fine">${open ? 'Open' : 'Locked'}</span></div>`; }).join('');
+// The first time the builder can be asked in a month, say so. Asking again would only nag.
+async function meetBuilder() {
+    const s = S, k = `builder${Math.floor((s.week - 1) / 4)}`;
+    if (!K.visiting(s.week) || s.seen.builder === k)
+        return;
+    const can = K.offers(s);
+    if (K.builder(s) !== 'open') {
+        if (K.builder(s) === 'passing') {
+            s.seen.builder = k;
+            save();
+            toast('The builder drove past. They only stop at ranches with a recent win.');
+        }
+        return;
+    }
+    if (!can.length)
+        return;
+    s.seen.builder = k;
+    save();
+    const pay = can.filter(x => K.canBuild(s, x)).length;
+    const v = await ask(`<h2>The builder is here</h2><p>They have heard about your win. They will take one job, any time before the end of ${K.MONTHS[K.monthOf(s.week)]}, and then not come back until ${K.nextVisit(s.week).month}.</p><p>${pay ? `You have ${money(s.cash)}, enough for ${pay} of their ${count(can.length, 'offer')}.` : `You have ${money(s.cash)}, which is not enough for any of their ${count(can.length, 'offer')} yet.`}</p><div class="row"><button class="btn" data-ok="1">See the offers</button><button class="btn alt" data-ok="">Not now</button></div>`);
+    if (!v)
+        return;
+    if (s.beast) {
+        tab = 'ranch';
+        draw();
+    }
+    else
+        void DO.types();
+}
 // Says so when something new has been earned. Safe to call at any quiet moment.
 async function announce() {
     if (!S)
         return;
+    await meetBuilder();
     const news = K.openEarned(S);
     if (!news.length)
         return;
@@ -325,7 +363,7 @@ const DO = {
         drawTitle();
     } },
 };
-function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Grow.</b> Spend your winnings on buildings in the Ranch tab. They stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. The same tab shows which types are still locked, and how to earn them.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
+function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. The Ranch tab shows which types are still locked, and how to earn them.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
 let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
@@ -460,8 +498,10 @@ async function runCup() {
     S.cash += prize;
     S.won = (S.won || 0) + wins;
     K.tire(b, Math.round(tired * Math.min(1, bouts / 3)), Math.round(stress * Math.min(1, bouts / 3)));
-    if (top)
+    if (top) {
         b.cups++;
+        S.wonAt = S.week;
+    }
     if (good)
         b.bond = K.clamp(b.bond + 4, 0, 100);
     if (!wins && !draws)
@@ -635,8 +675,8 @@ const shy = (k) => ask(`<div class="foe" style="border:0">${face(k, false)}<div>
 async function roomFor(b, keep) {
     const s = S_() || K.newGame(), n = K.FAMILIES[b.fam].name;
     while (!K.fits(s.ranch, b)) {
-        const next = K.nextLevel(s, 'barn'), can = K.canBuild(s, 'barn'), low = s.best < next.rank, small = b.strain !== 'crisp' && K.sizeOf(b) > K.FAMILIES[b.fam].size;
-        const v = await ask(`<div class="foe" style="border:0">${face(b.fam, true)}<div><h2>This ${n} is too big</h2><p>It is ${K.SIZES[K.sizeOf(b)].toLowerCase()}${small ? `, because the ${K.STRAINS[b.strain].name} strain makes it a size bigger` : ''}. Your barn has room for ${K.SIZES[K.roomIn(s.ranch)].toLowerCase()} creatures.</p></div></div><p>A bigger barn costs ${money(next.cost)}, and you have ${money(s.cash)}.${low ? ` You also need to reach rank ${K.RANKS[next.rank]} first.` : ''} ${keep}</p><div class="row">${can ? `<button class="btn" data-ok="build">Build it for ${money(next.cost)}</button>` : ''}<button class="btn${can ? ' alt' : ''}" data-ok="">Go back</button></div>`);
+        const next = K.nextLevel(s, 'barn'), can = K.canBuild(s, 'barn'), small = b.strain !== 'crisp' && K.sizeOf(b) > K.FAMILIES[b.fam].size;
+        const v = await ask(`<div class="foe" style="border:0">${face(b.fam, true)}<div><h2>This ${n} is too big</h2><p>It is ${K.SIZES[K.sizeOf(b)].toLowerCase()}${small ? `, because the ${K.STRAINS[b.strain].name} strain makes it a size bigger` : ''}. Your barn has room for ${K.SIZES[K.roomIn(s.ranch)].toLowerCase()} creatures.</p></div></div><p>${can ? `The builder is here, and a bigger barn costs ${money(next.cost)}. You have ${money(s.cash)}.` : `It needs a bigger barn. ${wanting(s, 'barn')} You have ${money(s.cash)}.`} ${keep}</p><div class="row">${can ? `<button class="btn" data-ok="build">Build it for ${money(next.cost)}</button>` : ''}<button class="btn${can ? ' alt' : ''}" data-ok="">Go back</button></div>`);
         if (!v || !K.build(s, 'barn'))
             return false;
         S = s;

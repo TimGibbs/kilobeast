@@ -13,7 +13,8 @@ let S = null, tab = 'week', fresh = [], busy = false, muted = false, partner = '
 const KEY = 'kilobeast-save-1';
 let cloud = null, cloudReady = false, cloudTimer;
 const readLocal = () => { try {
-    return JSON.parse(localStorage.getItem(KEY));
+    const s = JSON.parse(localStorage.getItem(KEY));
+    return s && K.catchUp(s);
 }
 catch {
     return null;
@@ -134,25 +135,28 @@ function advice() {
 function draw() {
     if (!S || !S.beast)
         return;
+    Stage.setRanch(S.ranch, S.champion);
     const b = S.beast, st = K.stage(b), m = Math.floor((S.week - 1) / 4), mo = 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec'.split(',')[m % 12];
     $('when').textContent = `${mo}, week ${(S.week - 1) % 4 + 1}, year ${Math.floor(m / 12) + 1}`;
     $('cash').textContent = money(S.cash);
     $('mute').textContent = muted ? 'Sound off' : 'Sound on';
     $('strip').innerHTML = `<div class="who"><h2>${esc(b.name)}</h2><span class="stamp">Rank ${rankOf(b)}</span><span>${st.name}, ${Math.max(0, b.left)} weeks left</span></div><div class="gauges">${gauge('Fatigue', b.fatigue, b.fatigue > 55)}${gauge('Stress', b.stress, b.stress > 45)}${gauge('Bond', b.bond)}${gauge('Composure', b.composure)}</div>`;
-    $('tabs').innerHTML = [['week', 'This week'], ['school', 'Fight school'], ['cups', 'Cups'], ['beast', 'Beast'], ['stores', 'Stores']].map(([k, n]) => `<button data-tab="${k}" aria-current="${tab === k}">${n}</button>`).join('');
+    $('tabs').innerHTML = [['week', 'This week'], ['school', 'Fight school'], ['cups', 'Cups'], ['beast', 'Beast'], ['stores', 'Stores'], ['ranch', 'Ranch']].map(([k, n]) => `<button data-tab="${k}" aria-current="${tab === k}">${n}</button>`).join('');
     const top = $('page').dataset.tab === tab ? $('page').scrollTop : 0;
     $('page').dataset.tab = tab;
     $('page').innerHTML = PAGES[tab](b);
     $('page').scrollTop = top;
 }
+const noDrills = (b, k) => { const { name } = K.BUILDINGS[k], { cost } = K.nextLevel(S, k); return `<p class="tip warn">${K.FAMILIES[b.fam].name}s need a ${name.toLowerCase()} for drills. Until there is one, ${esc(b.name)} can still rest, explore, study, go to fight school and enter cups.</p><button class="btn" data-do="build:${k}" ${K.canBuild(S, k) ? '' : 'disabled'}>Build the ${name.toLowerCase()} for ${money(cost)}</button>`; };
 const act = (d, name, text, off, cls = '', extra = '') => `<button class="act ${cls}" data-do="${d}" ${off ? 'disabled' : ''} ${extra}><b>${name}</b>${text}</button>`;
 const PAGES = {
     week(b) {
-        const [t, w] = advice(), sl = Math.round(K.slackChance(b) * 100), cup = K.cupWeek(S.week), dr = (h) => K.DRILLS.filter(d => !!d.heavy === h).map(d => act('drill:' + d.id, d.name, `<span>${gains(K.drillPreview(b, d))}</span>`)).join('');
+        const [t, w] = advice(), sl = Math.round(K.slackChance(b) * 100), cup = K.cupWeek(S.week), load = K.loadsAt(S.ranch), needs = K.missing(S.ranch, b), rare = Math.round(K.rareChance(S) * 100), dr = (h) => K.DRILLS.filter(d => !!d.heavy === h).map(d => act('drill:' + d.id, d.name, `<span>${gains(K.drillPreview(b, d))}</span>`, !!needs)).join('');
         return `<p class="tip${w ? ' warn' : ''}">${t}</p>${cup ? `<button class="btn" data-do="cup">Enter the ${K.examWeek(S.week) ? 'rank exam' : 'open cup'}</button>` : ''}
-    <div class="acts">${act('rest', 'Rest', '<span>Fatigue down 48, stress down 15</span>', false, 'wide')}</div>
-    <div><h3>Light drills</h3><p class="fine">Fatigue up 11, stress up 4.${sl ? ` ${sl}% chance it slacks off.` : ''}</p></div><div class="acts">${dr(false)}</div>
-    <div><h3>Heavy drills</h3><p class="fine">Fatigue up 21, stress up 9. Bigger gains, one stat slips.</p></div><div class="acts">${dr(true)}</div>`;
+    <div class="acts">${act('rest', 'Rest', `<span>Fatigue down ${-load.rest[0]}, stress down ${-load.rest[1]}</span>`)}${act('explore', 'Explore', `<span>Fatigue up ${load.explore[0]}, stress down ${-load.explore[1]}. ${rare ? `${rare}% chance of a rare find` : 'Money and supplies'}</span>`)}</div>
+    ${needs ? noDrills(b, needs) : ''}
+    <div><h3>Light drills</h3><p class="fine">Fatigue up ${load.light[0]}, stress up ${load.light[1]}.${sl ? ` ${sl}% chance it slacks off.` : ''}</p></div><div class="acts">${dr(false)}</div>
+    <div><h3>Heavy drills</h3><p class="fine">Fatigue up ${load.heavy[0]}, stress up ${load.heavy[1]}. Bigger gains, one stat slips.</p></div><div class="acts">${dr(true)}</div>`;
     },
     school(b) {
         const arch = S.archive.map((a, i) => `<option value="${i}" ${+partner === i ? 'selected' : ''}>${esc(a.name)}, retired at rank ${rankOf(a)}</option>`).join('');
@@ -173,26 +177,57 @@ const PAGES = {
         const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature], all = Array.from({ length: K.techCount(b) }, (_, i) => K.techOf(b, i)), using = K.loadout(b).flat().filter(t => t !== null).map(t => t.i), sub = K.subOf(b), pure = K.isPure(b);
         const move = (t) => {
             const has = b.techs.includes(t.i), can = K.canStudy(b, t.i), on = using.includes(t.i), info = `<span>${K.BANDS[t.band]}, ${t.slot === 'q' ? 'quick' : 'big'}, ${t.kind === 'F' ? 'Force' : 'Logic'}${t.tag ? ', ' + K.TAG_TEXT[t.tag] : ''}</span>`;
-            return has ? act('equip:' + t.i, t.name, info + `<span class="${on ? 'up' : ''}">${on ? 'In use' : 'Known. Tap to use this one'}</span>`, false, '', `aria-pressed="${on}"`) : act('study:' + t.i, t.name, info + `<span>${can ? 'Ready to learn' : 'Needs ' + t.need + ' ' + K.STAT_INFO[t.needStat][0]}</span>`, !can || S.cash < K.STUDY_COST);
+            return has ? act('equip:' + t.i, t.name, info + `<span class="${on ? 'up' : ''}">${on ? 'In use' : 'Known. Tap to use this one'}</span>`, false, '', `aria-pressed="${on}"`) : act('study:' + t.i, t.name, info + `<span>${can ? 'Ready to learn' : 'Needs ' + t.need + ' ' + K.STAT_INFO[t.needStat][0]}</span>`, !can || S.cash < K.studyCost(S.ranch));
         };
         return `<div><h3>${K.kindName(b)}</h3><p>Type ${F.name}: ${F.blurb.toLowerCase().replace(/\.$/, '').split('. ')[0]}. ${pure ? 'No subtype, so it starts calmer and grows true to type.' : `Subtype ${K.subName(sub)}: ${K.THEMES[sub] ? K.THEMES[sub].blurb.toLowerCase().replace(/\.$/, '') : K.FAMILIES[sub].blurb.toLowerCase().split('. ')[0].replace(/\.$/, '')}.`}</p></div><p class="fine">${b.parents ? 'Merged from' : 'Found in'} ${esc(b.file)}. ${X.name} strain. Generation ${b.gen}. ${N[0]}: ${N[1]}. ${count(b.wins, 'win')}, ${b.losses} lost, ${b.draws ? `${b.draws} drawn, ` : ''}${count(b.cups, 'cup')}.</p><div><h3>Stats</h3><p class="fine">The letter is how fast it grows, from A down to E. Type counts for two thirds, subtype for one third.</p></div>${statRows(b, Math.max(260, ...Object.values(b.stats)), null, true)}
-    <div><h3>Techniques</h3><p class="fine">A study trip takes ${K.STUDY_WEEKS} weeks and ${K.STUDY_COST} cr, and always works if it meets the requirement. One quick and one big move can be in use at each distance.</p></div>
+    <div><h3>Techniques</h3><p class="fine">A study trip takes ${K.STUDY_WEEKS} weeks and ${K.studyCost(S.ranch)} cr, and always works if it meets the requirement. One quick and one big move can be in use at each distance.</p></div>
     <div class="acts">${all.slice(0, 8).map(move).join('')}</div>${pure ? '' : `<div><h3>${K.subName(sub)} moves</h3><p class="fine">From its subtype.</p></div><div class="acts">${all.slice(8).map(move).join('')}</div>`}
     <div class="row"><button class="btn" data-do="share">Save as a creature file</button><button class="btn alt" data-do="retire">Move to the archive</button></div><p class="fine">Send the file to a friend, or enter it in a <a href="../kilobeast-tournament/" target="_blank" rel="noopener">tournament</a>. ${esc(b.name)} stays here too.</p>`;
     },
     stores(b) {
         return `<div><h3>Monthly food</h3><p class="fine">Served in the first week of every month.</p></div><div class="acts">${Object.entries(K.FOODS).map(([k, f]) => act('food:' + k, f.name, `<span>${f.text} ${f.stress > 0 ? 'Stress up ' + f.stress : 'Stress down ' + -f.stress}. ${money(f.cost)}</span>`, false, '', `aria-pressed="${S.food === k}"`)).join('')}</div>
     <div><h3>Items</h3><p class="fine">One a week.${S.itemUsed ? ' Already used this week.' : ''}</p></div>${Object.entries(K.ITEMS).map(([k, it]) => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div><b>${it.name}</b><p class="fine">${it.text}. You have ${S.items[k] || 0}.</p></div><div class="row" style="flex-wrap:nowrap"><button class="btn alt" data-do="buy:${k}" ${S.cash < it.cost ? 'disabled' : ''}>${it.cost} cr</button><button class="btn" data-do="use:${k}" ${!S.items[k] || S.itemUsed || (it.max && (b.tapes || 0) >= it.max) ? 'disabled' : ''}>Use</button></div></div>`).join('')}
+    <div><h3>For merging</h3><p class="fine">Add one when you merge two archived beasts. Most open a new type or subtype for good.</p></div>${K.EXTRA_KEYS.map(k => { const x = K.EXTRAS[k], n = K.extrasOf(S, k), done = !!(x.theme && K.knows(S, x.theme)) || !!(x.fam && K.isOpen(S, x.fam)); return `<div class="row extra${n || done ? '' : ' none'}"><div><b>${x.name}</b><p class="fine">${x.text}. ${done ? 'You have opened this one.' : K.howToGet(x) + '.'}</p></div><span class="fine">You have ${n}</span></div>`; }).join('')}
     <h3>Archive</h3>${S.archive.length ? S.archive.map(a => `<div class="kept"><img alt="" src="${Stage.portrait(a)}"><div><b>${esc(a.name)}</b><p class="fine">${K.kindName(a)}, rank ${rankOf(a)}, generation ${a.gen}${a.guest ? `. Visiting${a.keeper ? ' from ' + esc(a.keeper) : ''}` : ''}</p></div><button class="btn alt" data-do="${a.guest ? 'sendHome' : 'share'}:${esc(a.id)}" aria-label="${a.guest ? 'Send home' : 'Save the file of'} ${esc(a.name)}">${a.guest ? 'Send home' : 'Save file'}</button></div>`).join('') + '<p class="fine">When this beast retires you can merge two from the archive.</p>' : '<p>Empty. Retired beasts live here. They can spar with later ones, and two can be merged into a new beast that keeps some of their stats and instincts.</p>'}
     <div class="row"><button class="btn alt" data-do="bring">Bring in a creature file</button></div>`;
     },
+    ranch: () => ranchPage(S),
 };
+// The same page is open from the title screen, so that a keeper can make room before opening the next file.
+function ranchPage(s) {
+    const plot = (k) => {
+        const B = K.BUILDINGS[k], n = K.levelOf(s.ranch, k), next = K.nextLevel(s, k), low = !!next && s.best < next.rank, all = B.levels.length;
+        return `<div class="plot"><div><b>${B.name}</b> <span class="pips" role="img" aria-label="Level ${n} of ${all}">${B.levels.map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span><p class="fine">${n ? `${B.does(n)}.` : B.text}</p>${next ? `<p class="fine"><b>${n ? 'Next' : 'Build it'}:</b> ${B.does(n + 1).replace(/^[A-Z](?=[a-z ])/, c => c.toLowerCase())}.${low ? ` Reach rank ${K.RANKS[next.rank]} first.` : ''}</p>` : ''}</div>${next ? `<button class="btn" data-do="build:${k}" ${K.canBuild(s, k) ? '' : 'disabled'} aria-label="${n ? 'Improve' : 'Build'} the ${B.name.toLowerCase()} for ${money(next.cost)}">${money(next.cost)}</button>` : '<span class="fine">Finished</span>'}</div>`;
+    };
+    return `<div><h3>Buildings</h3><p class="fine">They stay when a creature retires, and help every one that comes after it. Building does not take a week. You have ${money(s.cash)}.</p></div>${K.BUILDING_KEYS.filter(k => !K.FACILITIES.includes(k)).map(plot).join('')}
+    <div><h3>Facilities</h3><p class="fine">A few types cannot do drills without one.</p></div>${K.FACILITIES.map(plot).join('')}
+    <div><h3>Types you can hatch</h3><p class="fine">Earn the locked ones and they will come out of their files. The best rank you have reached is ${K.RANKS[s.best]}. Your barn has room for ${K.SIZES[K.roomIn(s.ranch)].toLowerCase()} creatures and anything smaller.</p></div>${typeList(s)}`;
+}
+// Every type that lives in ordinary files. The locked ones show only a shadow, and what it takes.
+const sample = (fam) => ({ ...K.newBeast({ fam, strain: 'crisp', seed: 7 }), id: 'sample-' + fam });
+const face = (k, open) => { const img = `<img alt="" src="${Stage.portrait(sample(k))}">`; return open ? img : `<span class="shadow">${img}</span>`; };
+const progress = (s, k) => { const g = K.goalFor(k); return `${g.text}${g.need > 1 ? ` ${Math.min(g.need, g.have(s))} of ${g.need} so far.` : ''}`; };
+const typeList = (s) => K.FILE_FAMS.slice().sort((a, b) => +K.isOpen(s, b) - +K.isOpen(s, a)).map(k => { const open = K.isOpen(s, k); return `<div class="kept">${face(k, open)}<div><b>${K.FAMILIES[k].name}</b><p class="fine">Lives in ${K.FAMILIES[k].from}. ${K.SIZES[K.FAMILIES[k].size]}.${K.FAMILIES[k].needs ? ` Needs a ${K.BUILDINGS[K.FAMILIES[k].needs].name.toLowerCase()} for drills.` : ''}</p>${open ? '' : `<p>${progress(s, k)}</p>`}</div><span class="fine">${open ? 'Open' : 'Locked'}</span></div>`; }).join('');
+// Says so when something new has been earned. Safe to call at any quiet moment.
+async function announce() {
+    if (!S)
+        return;
+    const news = K.openEarned(S);
+    if (!news.length)
+        return;
+    save();
+    if (S.beast)
+        draw();
+    sfx.win();
+    await tell(news.length > 1 ? 'New types unlocked' : `${K.FAMILIES[news[0]].name} unlocked`, news.map(k => `<div class="foe" style="border:0;padding:0">${face(k, true)}<div><b>${K.FAMILIES[k].name}</b><p>${K.FAMILIES[k].blurb}</p><p class="fine">Lives in ${K.FAMILIES[k].from}. Earned with: ${K.goalFor(k).text.replace(/^./, c => c.toLowerCase())}</p></div></div>`).join('') + `<p>${S.beast ? 'When your pasture is next free, open' : 'Open'} one of those files, and it will come out.</p>`);
+}
 const statRows = (b, max, avg, letters) => `<div style="display:grid;gap:6px">${K.STATS.map(k => `<div class="stat" title="${K.STAT_INFO[k][1]}"><span>${K.STAT_INFO[k][0]}${letters ? ` <b class="gr">${K.gradeLetter(b, k)}</b>` : ''}</span><i><b style="width:${b.stats[k] / max * 100}%"></b>${avg ? `<u style="left:${avg(k) / max * 100}%"></u>` : ''}</i><em>${b.stats[k]}</em></div>`).join('')}</div>`;
 /* ---------- the week loop ---------- */
 async function nextWeek(n = 1) {
     S.week += n;
     S.itemUsed = false;
     const b = S.beast;
+    K.calm(b, S.ranch, n);
     if (b.left <= 0) {
         save();
         return endLife();
@@ -212,17 +247,58 @@ async function nextWeek(n = 1) {
     }
     save();
     draw();
+    await announce();
 }
 const wearNote = (x) => x ? ` It is overworked and lost ${x} extra week${x > 1 ? 's' : ''} of life.` : '';
 async function week(kind, secs, fn) { if (busy)
     return; busy = true; body.classList.add('busy'); await Stage.perform(kind, secs); const m = fn(); draw(); if (m)
     toast(m); await nextWeek(); busy = false; body.classList.remove('busy'); }
 const DO = {
-    drill(id) { return week(id, 2.1, () => { const b = S.beast, r = K.doDrill(b, id); Stage.react(r.res === 'great' ? 'cheer' : r.res === 'slack' ? 'no' : 'idle', 1.3); r.res === 'great' ? sfx.good() : r.res === 'slack' ? sfx.bad() : sfx.tap(); const g = statsOf(r.gained).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${K.STAT_INFO[k][0]}`).join(', '); return ({ great: 'Brilliant session. ', slack: 'It slacked off. ', ok: '' })[r.res] + g + '.' + wearNote(r.extra); }); },
-    rest() { return week('rest', 1.8, () => 'Slept all week.' + wearNote(K.doRest(S.beast).extra)); },
-    lesson(id) { return week('lesson', 2.1, () => { const a = favourites(S.beast), r = K.doLesson(S.beast, id); fresh = changed(a, favourites(S.beast)); sfx.good(); return `Lesson learned: ${K.LESSONS.find(l => l.id === id).name.toLowerCase()}.` + wearNote(r.extra); }); },
+    drill(id) { if (K.missing(S.ranch, S.beast))
+        return; return week(id, 2.1, () => { const b = S.beast, r = K.doDrill(b, id, Math.random, K.loadsAt(S.ranch)); Stage.react(r.res === 'great' ? 'cheer' : r.res === 'slack' ? 'no' : 'idle', 1.3); r.res === 'great' ? sfx.good() : r.res === 'slack' ? sfx.bad() : sfx.tap(); const g = statsOf(r.gained).map(([k, v]) => `${v > 0 ? '+' : ''}${v} ${K.STAT_INFO[k][0]}`).join(', '); return ({ great: 'Brilliant session. ', slack: 'It slacked off. ', ok: '' })[r.res] + g + '.' + wearNote(r.extra); }); },
+    rest() { return week('rest', 1.8, () => 'Slept all week.' + wearNote(K.doRest(S.beast, K.loadsAt(S.ranch)).extra)); },
+    async explore() {
+        if (busy)
+            return;
+        busy = true;
+        body.classList.add('busy');
+        await Stage.perform('explore', 2.4);
+        const extra = K.doExplore(S.beast, K.loadsAt(S.ranch)).extra, r = K.explore(S);
+        save();
+        draw();
+        sfx.good();
+        Stage.react('cheer', 1.4);
+        if ('extra' in r) {
+            const x = K.EXTRAS[r.extra];
+            await tell(`${esc(S.beast.name)} found ${K.an(x.name.toLowerCase())}`, `<p>${x.text}. Add it the next time you merge two archived beasts. Until then it is in your stores.</p>${extra ? `<p>${wearNote(extra)}</p>` : ''}`);
+        }
+        else
+            toast(('item' in r ? `Found: ${K.ITEMS[r.item].name.toLowerCase()}. It is in your stores.` : `Found ${money(r.cash)} down the back of a folder.`) + wearNote(extra));
+        await nextWeek();
+        busy = false;
+        body.classList.remove('busy');
+    },
+    lesson(id) { return week('lesson', 2.1, () => { const a = favourites(S.beast), r = K.doLesson(S.beast, id, K.loadsAt(S.ranch)); fresh = changed(a, favourites(S.beast)); sfx.good(); return `Lesson learned: ${K.LESSONS.find(l => l.id === id).name.toLowerCase()}.` + wearNote(r.extra); }); },
     async study(i) { if (busy)
-        return; busy = true; S.cash -= K.STUDY_COST; await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}.` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; },
+        return; busy = true; S.cash -= K.studyCost(S.ranch); await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}.` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; },
+    build(k) {
+        const s = S_();
+        if (busy || !s || !K.build(s, k))
+            return;
+        S = s;
+        save();
+        sfx.good();
+        toast(`${K.BUILDINGS[k].name}: ${K.BUILDINGS[k].does(K.levelOf(s.ranch, k)).replace(/^[A-Z](?=[a-z ])/, c => c.toLowerCase())}.`);
+        if (s.beast) {
+            draw();
+            Stage.showBuilding(k);
+        }
+        else {
+            Stage.setRanch(s.ranch, s.champion);
+            $('ranchPage').innerHTML = ranchPage(s);
+        }
+    },
+    types() { return tell('Your ranch', `<div id="ranchPage">${ranchPage(S_() || K.newGame())}</div>`, 'Go back'); },
     equip(i) { K.equip(S.beast, +i); save(); draw(); },
     food(k) { S.food = k; save(); draw(); }, buy(k) { const it = K.ITEMS[k]; if (S.cash < it.cost)
         return; S.cash -= it.cost; S.items[k] = (S.items[k] || 0) + 1; sfx.tap(); save(); draw(); },
@@ -240,7 +316,7 @@ const DO = {
         return; const v = await ask(`<h2>Move ${esc(S.beast.name)} to the archive?</h2><p>It stops training and competing for good. It can still spar, and you can merge it with another archived beast.</p><div class="row"><button class="btn" data-ok="1">Archive it</button><button class="btn alt" data-ok="">Keep raising it</button></div>`); if (v)
         endLife(true); },
     cup: runCup, spar: runSpar, pick() { bringOnly = false; $('filePick').value = ''; $('filePick').click(); }, bring() { bringOnly = true; $('filePick').value = ''; $('filePick').click(); }, share, sendHome, stray, note, cont() { S = readLocal(); enter(); }, mergeUi,
-    async fresh() { const v = await ask('<h2>Start over?</h2><p>Your saved pasture and archive will be replaced.</p><div class="row"><button class="btn" data-ok="1">Start over</button><button class="btn alt" data-ok="">Go back</button></div>'); if (v) {
+    async fresh() { const v = await ask('<h2>Start over?</h2><p>Your archive, your buildings, your items and the types and subtypes you unlocked will all be gone.</p><div class="row"><button class="btn" data-ok="1">Start over</button><button class="btn alt" data-ok="">Go back</button></div>'); if (v) {
         S = null;
         try {
             localStorage.removeItem(KEY);
@@ -249,7 +325,7 @@ const DO = {
         drawTitle();
     } },
 };
-function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
+function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, fight school or a study trip. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Grow.</b> Spend your winnings on buildings in the Ranch tab. They stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. The same tab shows which types are still locked, and how to earn them.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
 let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
@@ -382,6 +458,7 @@ async function runCup() {
     const top = c.champion === 0, final = c.rounds[c.rounds.length - 1], last = final.list[0], second = !top && !cup.exam && (final.stage === 'knockout' ? last.a === 0 || last.b === 0 : Cup.tableOf(c, 0, c.matches.length)[1].id === 0), good = top || second || wins >= 2;
     const prize = top ? K.PRIZE[from] : good ? Math.round(K.PRIZE[from] * K.RUNNER_UP) : wins * 40, [tired, stress] = K.LOAD.cup;
     S.cash += prize;
+    S.won = (S.won || 0) + wins;
     K.tire(b, Math.round(tired * Math.min(1, bouts / 3)), Math.round(stress * Math.min(1, bouts / 3)));
     if (top)
         b.cups++;
@@ -406,6 +483,9 @@ async function runCup() {
     }
     else if (cup.exam)
         p += '<p>An exam needs all three wins. The next one is in eight weeks.</p>';
+    const gift = top && !cup.exam && K.cupGift(S, cup.format, from);
+    if (gift)
+        p += `<p><b>There is ${K.an(K.EXTRAS[gift].name.toLowerCase())} in the trophy.</b> ${K.EXTRAS[gift].text}. Add it the next time you merge two archived beasts.</p>`;
     Stage.react(good ? 'cheer' : 'no', 3);
     if (top)
         sfx.win();
@@ -435,7 +515,7 @@ async function runSpar(mode) {
         K.learnFromDemo(b, o.f[0].log, 1);
     else
         await talk(b, o);
-    const r = K.endSpar(b);
+    const r = K.endSpar(b, K.loadsAt(S.ranch));
     fresh = changed(before, favourites(b));
     tab = 'school';
     draw();
@@ -477,13 +557,16 @@ async function endLife(early) {
     busy = false;
     body.dataset.view = 'title';
     drawTitle();
+    await announce();
 }
 function drawTitle() {
     Stage.low = true;
+    const home = S || readLocal();
+    Stage.setRanch(home?.ranch || {}, home?.champion || 0);
     if (!(S && S.beast))
         Stage.setBeast(readLocal()?.beast || K.newBeast({ fam: K.pick(['subwoof', 'dogear', 'zipodillo', 'pixmoth', 'reeltail'], Math.random), strain: 'crisp', seed: Math.floor(Math.random() * 1e9) }));
     const s = S || readLocal(), alive = s && s.beast, merge = s && !alive && s.archive.length > 1;
-    $('titleActions').innerHTML = (alive ? `<button class="btn" data-do="cont">Continue with ${esc(alive.name)}</button><button class="btn alt" data-do="fresh">Start over</button>` : `<button class="btn" data-do="pick">Open a file</button>${merge ? '<button class="btn" data-do="mergeUi">Merge two from the archive</button>' : ''}<button class="btn alt" data-do="stray">Find me a stray</button><button class="btn alt" data-do="note">Write a note</button>`);
+    $('titleActions').innerHTML = (alive ? `<button class="btn" data-do="cont">Continue with ${esc(alive.name)}</button><button class="btn alt" data-do="fresh">Start over</button>` : `<button class="btn" data-do="pick">Open a file</button>${merge ? '<button class="btn" data-do="mergeUi">Merge two from the archive</button>' : ''}<button class="btn alt" data-do="stray">Find me a stray</button><button class="btn alt" data-do="note">Write a note</button><button class="btn alt" data-do="types">Ranch and types</button>`);
 }
 const ROOM = K.ARCHIVE_ROOM;
 let bringOnly = false;
@@ -546,10 +629,29 @@ async function welcome(b) {
         drawTitle();
     await ask(`<div class="foe" style="border:0"><img alt="" src="${Stage.portrait(b)}"><div><h2>${esc(b.name)} is visiting</h2><p>${K.kindName(b)}, rank ${rankOf(b)}${b.keeper ? ', raised by ' + esc(b.keeper) : ''}.</p></div></div><p>It is in your archive now. Your creatures can spar with it, and it can be merged with another archived beast.</p><div class="row"><button class="btn" data-ok="1">Continue</button></div>`);
 }
+// Its type is still locked. The file is not used up: it hatches the same creature once the type opens.
+const shy = (k) => ask(`<div class="foe" style="border:0">${face(k, false)}<div><h2>${K.an(K.FAMILIES[k].name).replace(/^a/, 'A')} lives in here</h2><p>It can hear you, but it will not come out for you yet.</p></div></div><p><b>To earn its trust:</b> ${progress(S || readLocal() || K.newGame(), k)}</p><p>Keep the file. The same creature will be waiting in it. For now, try ${orList(K.FILE_FAMS.filter(f => K.isOpen(S || readLocal() || K.newGame(), f)).map(f => K.FAMILIES[f].from))}.</p><div class="row"><button class="btn" data-ok="1">Open another file</button><button class="btn alt" data-ok="">Go back</button></div>`);
+// Whether a creature has room to move in. If not, it says so, and offers the bigger barn there and then.
+async function roomFor(b, keep) {
+    const s = S_() || K.newGame(), n = K.FAMILIES[b.fam].name;
+    while (!K.fits(s.ranch, b)) {
+        const next = K.nextLevel(s, 'barn'), can = K.canBuild(s, 'barn'), low = s.best < next.rank, small = b.strain !== 'crisp' && K.sizeOf(b) > K.FAMILIES[b.fam].size;
+        const v = await ask(`<div class="foe" style="border:0">${face(b.fam, true)}<div><h2>This ${n} is too big</h2><p>It is ${K.SIZES[K.sizeOf(b)].toLowerCase()}${small ? `, because the ${K.STRAINS[b.strain].name} strain makes it a size bigger` : ''}. Your barn has room for ${K.SIZES[K.roomIn(s.ranch)].toLowerCase()} creatures.</p></div></div><p>A bigger barn costs ${money(next.cost)}, and you have ${money(s.cash)}.${low ? ` You also need to reach rank ${K.RANKS[next.rank]} first.` : ''} ${keep}</p><div class="row">${can ? `<button class="btn" data-ok="build">Build it for ${money(next.cost)}</button>` : ''}<button class="btn${can ? ' alt' : ''}" data-ok="">Go back</button></div>`);
+        if (!v || !K.build(s, 'barn'))
+            return false;
+        S = s;
+        save();
+        Stage.setRanch(s.ranch, s.champion);
+        sfx.good();
+    }
+    return true;
+}
+const orList = (l) => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')}, or ${l[l.length - 1]}`;
 async function fromFile(file, bring) {
     if (busy)
         return;
     busy = true;
+    let again = null;
     try {
         const no = bring && K.screenFile(file, ['creature']);
         if (no) {
@@ -593,6 +695,12 @@ async function fromFile(file, bring) {
         all.set(a);
         all.set(m, a.length);
         const r = K.readBytes({ name: file.name, size: file.size, mime: file.type, modified: file.lastModified, bytes: all, now: Date.now(), host });
+        if (!K.isOpen(S || readLocal() || K.newGame(), r.fam)) {
+            again = await shy(r.fam);
+            return;
+        }
+        if (!await roomFor(r, 'Keep the file. The same creature will be waiting in it.'))
+            return;
         await hatch(K.newBeast({ ...r, file: file.name }), r.subWhy, r.strainWhy);
     }
     catch {
@@ -600,11 +708,14 @@ async function fromFile(file, bring) {
     }
     finally {
         busy = false;
+        if (again)
+            DO.pick();
     }
 }
-const STRAY = ['holiday_final_FINAL.jpg', 'untitled(14).txt', 'mixtape_side_b.mp3', 'dont_open.exe', 'budget_old.csv', 'backup_of_backup.zip', 'index_copy.html', 'birthday_clip.mov'], STRAYFAM = ['pixmoth', 'dogear', 'subwoof', 'daemote', 'tabulisk', 'zipodillo', 'brackrab', 'reeltail'];
+const dressed = (b) => K.subOf(b) === 'halloween' ? ` It came as ${K.COSTUME_TEXT[K.COSTUMES[b.fam]]}.` : '';
+const STRAYS = [['pixmoth', 'holiday_final_FINAL.jpg'], ['dogear', 'untitled(14).txt'], ['subwoof', 'mixtape_side_b.mp3'], ['daemote', 'dont_open.exe'], ['tabulisk', 'budget_old.csv'], ['zipodillo', 'backup_of_backup.zip'], ['brackrab', 'index_copy.html'], ['reeltail', 'birthday_clip.mov'], ['polygoat', 'teapot_fixed_v3.stl'], ['fontelope', 'FreeFont-Bold(1).ttf'], ['hyperlynx', 'click_here.url'], ['loadstool', 'movie_night.mp4.part'], ['inboxer', 'RE_RE_FWD_lunch.eml'], ['cachalot', 'everything_2009.bak']];
 async function stray() { if (busy)
-    return; busy = true; const i = Math.floor(Math.random() * 8), sd = Math.floor(Math.random() * 4e9); await hatch(K.newBeast({ fam: STRAYFAM[i], sub: Math.random() < .2 ? STRAYFAM[i] : K.pick(K.SUB_KEYS, Math.random), strain: K.pick(['crisp', 'dense', 'sparse', 'legacy', 'tiny', 'vast', 'crisp'], Math.random), seed: sd, file: STRAY[i] })); busy = false; }
+    return; busy = true; const s = S || readLocal() || K.newGame(), [fam, file] = K.pick(STRAYS.filter(([fam]) => K.isOpen(s, fam) && K.fits(s.ranch, { fam, strain: 'crisp' }) && !K.missing(s.ranch, { fam })), Math.random), sd = Math.floor(Math.random() * 4e9); await hatch(K.newBeast({ fam, sub: Math.random() < .2 ? fam : K.pick(K.SUB_KEYS, Math.random), strain: K.pick(['crisp', 'dense', 'sparse', 'legacy', 'tiny', 'vast', 'crisp'].filter(strain => K.fits(s.ranch, { fam, strain })), Math.random), seed: sd, file })); busy = false; }
 async function note() { if (busy)
     return; const v = await ask('<h2>Write a note</h2><p>Whatever you write, something will live in it. The same words always hatch the same beast.</p><input type="text" id="noteText" maxlength="400" placeholder="Dear whoever lives here"><div class="row"><button class="btn" data-ok="noteText">Save the note</button><button class="btn alt" data-ok="">Go back</button></div>'); if (v === '' || v == null)
     return; const by = new TextEncoder().encode(v); busy = true; await hatch(K.newBeast({ ...K.readBytes({ name: 'note.txt', size: by.length, mime: 'text/plain', bytes: by }), file: 'note.txt' })); busy = false; }
@@ -614,6 +725,7 @@ async function hatch(b, subWhy, strainWhy) {
     if (S.beast)
         return;
     S.food = S.food || 'mix';
+    Stage.setRanch(S.ranch, S.champion);
     body.dataset.view = 'hatch';
     Stage.low = true;
     Stage.setBeast(b);
@@ -623,8 +735,10 @@ async function hatch(b, subWhy, strainWhy) {
     setTimeout(() => sfx.cry(b), 500);
     await wait(900);
     const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature];
-    const nm = await ask(`<h2>${K.kindName(b)}</h2><p>${F.blurb}</p><p>${K.isPure(b) ? 'It has no subtype. Pure beasts start calmer and grow true to type.' : `Its subtype is <b>${K.subName(K.subOf(b))}</b>${subWhy ? `, because ${esc(subWhy)}` : ''}. That shapes its stats and lets it learn ${K.techCount(b) - 8} ${K.subName(K.subOf(b))} moves.`}</p><p>${b.parents ? `Generation ${b.gen}. It already fights a little like ${esc(b.parents[0])}.` : `${F.name}s live in ${F.from}. Its strain is ${X.name} because ${strainWhy || X.why}.`} ${N[0]}: ${N[1]}.</p><label class="fine">Name<input type="text" id="nameIn" maxlength="16" value="${esc(b.name)}" autocomplete="off"></label><div class="row"><button class="btn" data-ok="nameIn">Take it in</button></div>`, true);
+    const nm = await ask(`<h2>${K.kindName(b)}</h2><p>${F.blurb}</p><p>${K.isPure(b) ? 'It has no subtype. Pure beasts start calmer and grow true to type.' : `Its subtype is <b>${K.subName(K.subOf(b))}</b>${subWhy ? `, because ${esc(subWhy)}` : ''}. That shapes its stats and lets it learn ${K.techCount(b) - 8} ${K.subName(K.subOf(b))} moves.${dressed(b)}`}</p><p>${b.parents ? `Generation ${b.gen}. It already fights a little like ${esc(b.parents[0])}.` : `${F.name}s live in ${F.from}. Its strain is ${X.name} because ${strainWhy || X.why}.`} ${N[0]}: ${N[1]}.</p><label class="fine">Name<input type="text" id="nameIn" maxlength="16" value="${esc(b.name)}" autocomplete="off"></label><div class="row"><button class="btn" data-ok="nameIn">Take it in</button></div>`, true);
     b.name = (nm || '').trim() || F.name;
+    K.welcomeHatchling(b, S.ranch);
+    const newType = K.openBy(S, b.fam), newSub = K.learnTheme(S, b);
     S.beast = b;
     S.cash = Math.max(S.cash, 500);
     tab = 'week';
@@ -637,31 +751,48 @@ async function hatch(b, subWhy, strainWhy) {
     draw();
     if (first)
         await help();
+    if (newType)
+        toast(`${F.name} unlocked. You can hatch them from files now.`);
+    if (newSub)
+        toast(`${K.subName(K.subOf(b))} unlocked. You can choose it in any merge now.`);
 }
 async function mergeUi() {
     if (busy)
         return;
-    const picked = (id) => $(id).value;
-    const opt = (sel) => S_().archive.map((a, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(a.name)}: ${K.kindName(a)}, rank ${rankOf(a)}</option>`).join('');
-    const subs = () => { const l = S_().archive, a = l[+picked('ma')], c = l[+picked('mb')]; $('ms').innerHTML = K.mergeSubs(a, c).map(k => `<option value="${k}">${k === a.fam ? 'Pure ' + K.subName(k) : K.subName(k)}</option>`).join(''); };
-    const wait4 = ask(`<h2>Merge two beasts</h2><p>The lead passes on its type, most of its instincts and up to two techniques. The second passes on its strain. You choose the subtype from what the pair can offer. Both stay in the archive.</p><label class="fine">Lead<select id="ma">${opt(0)}</select></label><label class="fine">Second<select id="mb">${opt(1)}</select></label><label class="fine">Subtype<select id="ms"></select></label><div class="row"><button class="btn" data-ok="merge">Merge them</button><button class="btn alt" data-ok="">Go back</button></div>`);
+    const s = S_(), l = s.archive, picked = (id) => $(id).value, opt = (sel) => l.map((a, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(a.name)}: ${K.kindName(a)}, rank ${rankOf(a)}</option>`).join('');
+    const have = K.EXTRA_KEYS.filter(k => K.extrasOf(s, k)), extra = (v) => (v || undefined);
+    const preview = () => {
+        const a = l[+picked('ma')], c = l[+picked('mb')], { fam } = K.mergeChoice(s, a, c, extra(picked('mi'))), b = { fam, sub: picked('ms'), strain: c.strain }, k = K.missing(s.ranch, b); // it takes its strain from the second
+        $('mp').innerHTML = `<b>${K.kindName(b)}.</b> ${K.SIZES[K.sizeOf(b)]}.${K.fits(s.ranch, b) ? '' : ' Too big for your barn as it is.'}${k ? ` It will need a ${K.BUILDINGS[k].name.toLowerCase()} before it can do drills.` : ''}`;
+    };
+    const subs = () => { const was = picked('ms'), { fam, subs } = K.mergeChoice(s, l[+picked('ma')], l[+picked('mb')], extra(picked('mi'))); $('ms').innerHTML = subs.map(k => `<option value="${k}" ${k === was ? 'selected' : ''}>${k === fam ? 'Pure ' + K.subName(k) : K.subName(k)}</option>`).join(''); preview(); };
+    const wait4 = ask(`<h2>Merge two beasts</h2><p>The lead passes on its type, most of its instincts and up to two techniques. The second passes on its strain. You choose the subtype from what the pair can offer. Both stay in the archive.</p><label class="fine">Lead<select id="ma">${opt(0)}</select></label><label class="fine">Second<select id="mb">${opt(1)}</select></label><label class="fine">Item<select id="mi"><option value="">${have.length ? 'Nothing' : 'You have none. Look in Stores for how to get them'}</option>${have.map(k => `<option value="${k}">${K.EXTRAS[k].name}: ${K.EXTRAS[k].text.replace(/^./, c => c.toLowerCase())}</option>`).join('')}</select></label><label class="fine">Subtype<select id="ms"></select></label><p class="tip" id="mp" aria-live="polite"></p><div class="row"><button class="btn" data-ok="merge">Merge them</button><button class="btn alt" data-ok="">Go back</button></div>`);
     subs();
-    $('ma').onchange = $('mb').onchange = subs;
+    $('ma').onchange = $('mb').onchange = $('mi').onchange = subs;
+    $('ms').onchange = preview;
     const v = await wait4;
     if (!v)
         return;
-    const [a, c, sub] = v;
-    if (a === c)
+    const [ai, ci, sub, item] = v;
+    if (ai === ci)
         return toast('Pick two different beasts.');
-    S = S_();
+    const a = l[+ai], c = l[+ci], k = extra(item), { fam, subs: allow } = K.mergeChoice(s, a, c, k);
     busy = true;
-    await hatch(K.merge(S.archive[+a], S.archive[+c], '', sub));
+    if (await roomFor({ fam, strain: c.strain }, 'Nothing has been used up.')) {
+        S = S_();
+        const b = K.merge(a, c, '', sub, { fam, allow });
+        if (k) {
+            K.EXTRAS[k].apply?.(b);
+            K.addExtra(S, k, -1);
+        }
+        await hatch(b);
+    }
     busy = false;
 }
 const count = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const S_ = () => S || readLocal();
 function enter() { if (!S || !S.beast)
-    return; S.food = S.food || 'mix'; Stage.low = false; Stage.setBeast(S.beast); body.dataset.view = 'ranch'; draw(); }
+    return; S.food = S.food || 'mix'; Stage.low = false; Stage.setBeast(S.beast); body.dataset.view = 'ranch'; draw(); void announce(); }
 /* ---------- input ---------- */
 addEventListener('click', e => {
     const t = e.target.closest('button');
@@ -670,7 +801,7 @@ addEventListener('click', e => {
     const d = t.dataset;
     if (d.ok !== undefined && modalDone) {
         sfx.tap();
-        return modalDone(d.ok === 'cancel' ? null : d.ok === 'merge' ? ['ma', 'mb', 'ms'].map(id => $(id).value) : $(d.ok) && d.ok.length > 1 ? $(d.ok).value : d.ok);
+        return modalDone(d.ok === 'cancel' ? null : d.ok === 'merge' ? ['ma', 'mb', 'ms', 'mi'].map(id => $(id).value) : $(d.ok) && d.ok.length > 1 ? $(d.ok).value : d.ok);
     }
     if (d.tab) {
         tab = d.tab;

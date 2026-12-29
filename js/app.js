@@ -186,7 +186,7 @@ function draw() {
     $('page').innerHTML = PAGES[tab](b);
     $('page').scrollTop = top;
 }
-// A week is acted out on the ranch, so nobody can leave before it is over.
+// Nobody can leave before the week is over.
 function visit(t) {
     if (busy && placeOf(t) !== placeOf(tab))
         return toast('One moment. The week is not over yet.');
@@ -397,9 +397,10 @@ async function nextWeek(n = 1, report) {
         return endLife();
     if (fed) {
         draw();
-        await Stage.perform('eat', 1.5);
+        await show('eat', 1.5);
         toast(fed);
     }
+    curtain();
     draw();
     await announce();
 }
@@ -411,21 +412,33 @@ function trainerSays(b) {
     return ['Nothing new just yet', `${t ? `<p>“${t.name} is coming along, but it still has to think about it. Once it stops thinking, something will grow out of it.”</p><p class="fine">${idle ? `${t.name} is not in a loadout, so it never gets used. Put it in one, then` : `Use ${t.name} more in cups and spars, then`} come back.</p>` : ''}${train ? `<p>“${t ? 'And with' : 'With'} more ${K.STAT_INFO[train][0]}, there is something ${t ? 'else ' : ''}I could show it.”</p>` : ''}`];
 }
 const wearNote = (x) => x ? ` It is overworked, and that ${x > 1 ? 'cut its life short' : 'shortened its life'}.` : '';
+// Acts something out over the whole screen, with a way to skip it. Everything else stays off the screen until curtain(),
+// so that a week plays from start to finish without the panel coming and going.
+async function show(kind, secs, name = '', move) {
+    Stage.low = Stage.close = false;
+    body.classList.remove('closing');
+    body.classList.add('acting');
+    if (name) {
+        $('doing').innerHTML = `<b>${name}</b><button class="btn alt" data-do="skip">Skip</button>`;
+        $('doing').hidden = false;
+    }
+    await Stage.perform(kind, secs, move);
+    $('doing').hidden = true;
+}
+const curtain = () => { Stage.low = Stage.close = false; if (body.classList.replace('acting', 'closing'))
+    setTimeout(() => body.classList.remove('closing'), 300); };
 // Acts out the week, then settles it. fn returns a line to show in passing, or a report to stop and read.
 async function week(name, kind, secs, fn) {
     if (busy)
         return;
     busy = true;
     body.classList.add('busy');
-    $('doing').innerHTML = `<b>${name}</b><button class="btn alt" data-do="skip">Skip</button>`;
-    $('doing').hidden = false;
-    await Stage.perform(kind, secs);
-    $('doing').hidden = true;
+    await show(kind, secs, name);
     const m = fn();
     draw();
     if (typeof m === 'string')
         toast(m);
-    await nextWeek(1, typeof m === 'string' ? undefined : () => results(...m));
+    await nextWeek(1, typeof m === 'string' ? undefined : () => { Stage.low = Stage.close = true; return results(...m); });
     busy = false;
     body.classList.remove('busy');
 }
@@ -448,7 +461,7 @@ const DO = {
             return;
         busy = true;
         body.classList.add('busy');
-        await Stage.perform('explore', 2.4);
+        await show('explore', 2.8, 'Explore');
         const extra = K.doExplore(S.beast, K.loadsAt(S.ranch)).extra, r = K.explore(S);
         save();
         draw();
@@ -466,7 +479,7 @@ const DO = {
     },
     lesson(id) { const name = K.LESSONS.find(l => l.id === id).name; return week(name, 'lesson', 2.1, () => { const b = S.beast, was = { ...b.stats }, a = favourites(b), r = K.doLesson(b, id, K.loadsAt(S.ranch)); fresh = changed(a, favourites(b)); sfx.good(); return [name, `Lesson learned.${wearNote(r.extra)}`, changes(b, was)]; }); },
     async study(i) { if (busy || !K.canStudy(S.beast, +i) || S.cash < K.studyCost(S.ranch))
-        return; busy = true; S.cash -= K.studyCost(S.ranch); tab = 'home'; draw(); await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}. ${r.set ? 'It is in both loadouts.' : 'Put it in a loadout on its Beast page to use it.'}` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; },
+        return; busy = true; body.classList.add('busy'); const t = K.techOf(S.beast, +i); S.cash -= K.studyCost(S.ranch); await show('study', 5.4, t.name, t); tab = 'home'; draw(); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${t.name}. ${r.set ? 'It is in both loadouts.' : 'Put it in a loadout on its Beast page to use it.'}` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; body.classList.remove('busy'); },
     build(k) {
         const s = S_();
         if (busy || !s || !K.build(s, k))
@@ -1040,7 +1053,7 @@ async function mergeUi() {
 const count = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const S_ = () => S || readLocal();
 function enter() { if (!S)
-    return; S.food = S.food || 'mix'; Stage.low = false; Stage.setBeast(S.beast); body.dataset.view = 'play'; draw(); void announce(); }
+    return; S.food = S.food || 'mix'; curtain(); Stage.setBeast(S.beast); body.dataset.view = 'play'; draw(); void announce(); }
 /* ---------- input ---------- */
 addEventListener('click', e => {
     const t = e.target.closest('button');
@@ -1150,6 +1163,7 @@ catch { }
 try {
     Stage.init($('stage'));
     Stage.onFrame = stepFight;
+    Stage.coach = TRAINER;
     $('loading').hidden = true;
 }
 catch (e) {

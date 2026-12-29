@@ -93,6 +93,8 @@ const modal = (html, side) => { $('card').innerHTML = html; $('modal').hidden = 
 // The answer is the data-ok of the button pressed, or what was typed in the box it names. null means they went back.
 const ask = (html, side) => new Promise(res => { modalDone = v => { modalDone = null; $('modal').hidden = true; res(v); }; modal(html, side); });
 const tell = (t, p, ok = 'Continue', side) => ask(`<h2>${t}</h2>${p}<div class="row"><button class="btn" data-ok="1">${ok}</button></div>`, side);
+// What came of a week of training. It sits to one side, so that the creature can be seen taking it in.
+const results = (title, line, table) => { const seen = tell(title, `${line ? `<p>${line}</p>` : ''}${table}`, 'Continue', true); $('card').querySelector('[data-ok]').focus({ preventScroll: true }); return seen; };
 let toastT;
 const toast = (m) => { $('toast').textContent = m; $('toast').className = 'on'; clearTimeout(toastT); toastT = setTimeout(() => $('toast').className = '', 2800); };
 const gauge = (n, v, hot) => `<div class="gauge${hot ? ' hot' : ''}">${n} ${Math.round(v)}<i><b style="width:${v}%"></b></i></div>`;
@@ -100,7 +102,11 @@ const statsOf = (g) => Object.entries(g);
 // The game hints at what something does, and the wiki has the numbers (see "Words in the game" in the README).
 const much = (v, words) => words[v >= 11 ? 0 : v >= 6 ? 1 : v >= 3 ? 2 : 3];
 const gains = (g) => statsOf(g).map(([k, v]) => { const n = K.STAT_INFO[k][0]; return `<span class="${v > 0 ? 'up' : 'down'}">${v > 0 ? `${much(v, ['Great for', 'Good for', 'Some', 'Hardly any'])} ${n}` : `${n} slips`}</span>`; }).join(', ');
-const gained = (g) => statsOf(g).map(([k, v]) => `${K.STAT_INFO[k][0]} ${v > 0 ? much(v, ['grew a lot', 'grew', 'grew a little', 'hardly grew']) : 'slipped'}`).join(', ');
+// What training did to each stat, with the numbers. `also` names stats to list even if they did not move.
+const changes = (b, was, also = []) => {
+    const l = K.STATS.filter(k => b.stats[k] !== was[k] || also.includes(k)), top = Math.max(...K.STATS.map(k => Math.max(b.stats[k], was[k])));
+    return `<div class="results">${l.map(k => { const now = b.stats[k], d = now - was[k], low = Math.min(now, was[k]) / top * 100; return `<div class="result ${d > 0 ? 'up' : d < 0 ? 'down' : ''}"><span>${K.STAT_INFO[k][0]}</span><i><b style="width:${low}%"></b><u style="left:${low}%;width:${Math.abs(d) / top * 100}%"></u></i><strong>${d > 0 ? '+' + d : d < 0 ? '−' + -d : 'No change'}</strong><em><span class="sr">now </span>${now}</em></div>`; }).join('')}</div>`;
+};
 function mindChart(b, marks = []) {
     const T = K.temperature(b.composure), out = (d) => {
         let h = `<div class="grid"><span class="h"></span>${K.CHARGES.map(c => `<span class="h c">${c} charge</span>`).join('')}`;
@@ -301,16 +307,14 @@ function shopPage(s) {
     ${x ? `<p class="tip"><b>Shop talk.</b> “${K.an(x.name.toLowerCase()).replace(/^a/, 'A')}? I can't get those. ${x.text}, they say. ${K.hintToGet(x)}.”</p>` : ''}`;
 }
 /* ---------- the week loop ---------- */
-async function nextWeek(n = 1) {
+// `report` shows what the week did. It waits until the week has been saved, so that closing the game on it cannot give a free week.
+async function nextWeek(n = 1, report) {
     S.week += n;
     S.itemUsed = false;
     const b = S.beast;
+    let fed = '';
     K.calm(b, S.ranch, n);
-    if (b.left <= 0) {
-        save();
-        return endLife();
-    }
-    if ((S.week - 1) % 4 === 0 || (n > 1 && (S.week - 2) % 4 === 0)) {
+    if (b.left > 0 && ((S.week - 1) % 4 === 0 || (n > 1 && (S.week - 2) % 4 === 0))) {
         let f = S.food;
         if (S.cash < K.FOODS[f].cost)
             f = 'scraps';
@@ -318,12 +322,20 @@ async function nextWeek(n = 1) {
         const like = K.feed(b, f);
         if (like)
             S.seen['likes' + b.id] = f;
-        save();
-        draw();
-        await Stage.perform('eat', 1.5);
-        toast(`${b.name} had ${K.FOODS[f].name.toLowerCase()}${like ? ' and loved it' : ''}.`);
+        fed = `${b.name} had ${K.FOODS[f].name.toLowerCase()}${like ? ' and loved it' : ''}.`;
     }
     save();
+    if (report) {
+        draw();
+        await report();
+    }
+    if (b.left <= 0)
+        return endLife();
+    if (fed) {
+        draw();
+        await Stage.perform('eat', 1.5);
+        toast(fed);
+    }
     draw();
     await announce();
 }
@@ -335,13 +347,38 @@ function trainerSays(b) {
     return ['Nothing new just yet', `<p>The trainer watches ${n} for a while.</p>${t ? `<p>“${t.name} is coming along, but it still has to think about it. Once it stops thinking, something will grow out of it.”</p><p class="fine">${idle ? `${t.name} is not in a loadout, so it never gets used. Put it in one, then` : `Use ${t.name} more in cups and spars, then`} come back.</p>` : ''}${train ? `<p>“${t ? 'And with' : 'With'} more ${K.STAT_INFO[train][0]}, there is something ${t ? 'else ' : ''}I could show it.”</p>` : ''}`];
 }
 const wearNote = (x) => x ? ` It is overworked, and that ${x > 1 ? 'cut its life short' : 'shortened its life'}.` : '';
-async function week(kind, secs, fn) { if (busy)
-    return; busy = true; body.classList.add('busy'); await Stage.perform(kind, secs); const m = fn(); draw(); if (m)
-    toast(m); await nextWeek(); busy = false; body.classList.remove('busy'); }
+// Acts out the week, then settles it. fn returns a line to show in passing, or a report to stop and read.
+async function week(name, kind, secs, fn) {
+    if (busy)
+        return;
+    busy = true;
+    body.classList.add('busy');
+    $('doing').innerHTML = `<b>${name}</b><button class="btn alt" data-do="skip">Skip</button>`;
+    $('doing').hidden = false;
+    await Stage.perform(kind, secs);
+    $('doing').hidden = true;
+    const m = fn();
+    draw();
+    if (typeof m === 'string')
+        toast(m);
+    await nextWeek(1, typeof m === 'string' ? undefined : () => results(...m));
+    busy = false;
+    body.classList.remove('busy');
+}
 const DO = {
-    drill(id) { if (K.missing(S.ranch, S.beast))
-        return; return week(id, 2.1, () => { const b = S.beast, r = K.doDrill(b, id, Math.random, K.loadsAt(S.ranch)); Stage.react(r.res === 'great' ? 'cheer' : r.res === 'slack' ? 'no' : 'idle', 1.3); r.res === 'great' ? sfx.good() : r.res === 'slack' ? sfx.bad() : sfx.tap(); return ({ great: 'Brilliant session. ', slack: 'It slacked off. ', ok: '' })[r.res] + gained(r.gained) + '.' + wearNote(r.extra); }); },
-    rest() { return week('rest', 1.8, () => 'Slept all week.' + wearNote(K.doRest(S.beast, K.loadsAt(S.ranch)).extra)); },
+    skip() { Stage.skip(); },
+    drill(id) {
+        if (K.missing(S.ranch, S.beast))
+            return;
+        const d = K.DRILLS.find(x => x.id === id);
+        return week(d.name, id, 3, () => {
+            const b = S.beast, was = { ...b.stats }, r = K.doDrill(b, id, Math.random, K.loadsAt(S.ranch));
+            Stage.react(r.res === 'great' ? 'cheer' : r.res === 'slack' ? 'no' : 'idle', 1.6);
+            r.res === 'great' ? sfx.good() : r.res === 'slack' ? sfx.bad() : sfx.tap();
+            return [d.name, `${r.res === 'great' ? 'A brilliant session!' : r.res === 'slack' ? 'It slacked off.' : 'A solid session.'}${wearNote(r.extra)}`, changes(b, was, Object.keys(d.gain))];
+        });
+    },
+    rest() { return week('Rest', 'rest', 1.8, () => 'Slept all week.' + wearNote(K.doRest(S.beast, K.loadsAt(S.ranch)).extra)); },
     async explore() {
         if (busy)
             return;
@@ -363,7 +400,7 @@ const DO = {
         busy = false;
         body.classList.remove('busy');
     },
-    lesson(id) { return week('lesson', 2.1, () => { const a = favourites(S.beast), r = K.doLesson(S.beast, id, K.loadsAt(S.ranch)); fresh = changed(a, favourites(S.beast)); sfx.good(); return `Lesson learned: ${K.LESSONS.find(l => l.id === id).name.toLowerCase()}.` + wearNote(r.extra); }); },
+    lesson(id) { const name = K.LESSONS.find(l => l.id === id).name; return week(name, 'lesson', 2.1, () => { const b = S.beast, was = { ...b.stats }, a = favourites(b), r = K.doLesson(b, id, K.loadsAt(S.ranch)); fresh = changed(a, favourites(b)); sfx.good(); return [name, `Lesson learned.${wearNote(r.extra)}`, changes(b, was)]; }); },
     async trainer() {
         if (busy)
             return;
@@ -467,7 +504,7 @@ const DO = {
         drawTitle();
     } },
 };
-function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, exploring or fight school. A visit to the trainer takes two. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Learn.</b> The trainer teaches new moves. You will hear when your beast seems ready for one, and if it is not, the trainer can say what to work on. Some moves grow out of another, once it has used that one enough in cups and spars. A few carry it closer or farther away, often to where the next one works.</p><p><b>Equip.</b> A beast has two loadouts, on its Beast page. Each can hold a quick and a big move for every distance, and you choose which one it starts a bout with. When you are driving, switch with the button or the up arrow. On its own, a beast switches by itself.</p><p><b>Distance.</b> Four boxes show a move's range, and some moves have more than one. They go from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On a move, the burst ${POWER} is its power, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs. The blade ${CRITICAL} is how often a hit is critical, which does a lot more damage. Some moves also have a falling bolt ${SAP}: they sap that much charge from the foe. The hit buttons in a bout count both creatures' stats in the chance.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Shop.</b> A visit takes no time, and what you buy goes to your stores. Look in every month: there is one special, and some things are only there for a season.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. Some types will not come out of their files at first. Open one and it will tell you what it wants.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The game only hints at how much things do. The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, up switches loadout, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
+function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, exploring or fight school. A visit to the trainer takes two. After training you see what each stat gained or lost, and where it stands now. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Learn.</b> The trainer teaches new moves. You will hear when your beast seems ready for one, and if it is not, the trainer can say what to work on. Some moves grow out of another, once it has used that one enough in cups and spars. A few carry it closer or farther away, often to where the next one works.</p><p><b>Equip.</b> A beast has two loadouts, on its Beast page. Each can hold a quick and a big move for every distance, and you choose which one it starts a bout with. When you are driving, switch with the button or the up arrow. On its own, a beast switches by itself.</p><p><b>Distance.</b> Four boxes show a move's range, and some moves have more than one. They go from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On a move, the burst ${POWER} is its power, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs. The blade ${CRITICAL} is how often a hit is critical, which does a lot more damage. Some moves also have a falling bolt ${SAP}: they sap that much charge from the foe. The hit buttons in a bout count both creatures' stats in the chance.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Shop.</b> A visit takes no time, and what you buy goes to your stores. Look in every month: there is one special, and some things are only there for a season.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. Some types will not come out of their files at first. Open one and it will tell you what it wants.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The game only hints at how much things do. The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, up switches loadout, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
 let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
@@ -665,12 +702,12 @@ async function runSpar(mode) {
         K.learnFromDemo(b, o.f[0].log, 1);
     else
         await talk(b, o);
-    const r = K.endSpar(b, K.loadsAt(S.ranch));
+    const was = { ...b.stats }, r = K.endSpar(b, K.loadsAt(S.ranch));
     fresh = changed(before, favourites(b));
     tab = 'school';
     draw();
     Stage.react(won ? 'cheer' : 'idle', 1.5);
-    await ask(`<h2>${fresh.length ? 'What it took from that' : 'Not much changed'}</h2><p>${fresh.length ? 'Outlined squares shifted.' : 'It already fights like that.'}${wearNote(r.extra)}</p>${mindChart(b, fresh)}<div class="row"><button class="btn" data-ok="1">Finish the week</button></div>`);
+    await ask(`<h2>${fresh.length ? 'What it took from that' : 'Not much changed'}</h2><p>${fresh.length ? 'Outlined squares shifted.' : 'It already fights like that.'}${wearNote(r.extra)}</p>${changes(b, was)}${mindChart(b, fresh)}<div class="row"><button class="btn" data-ok="1">Finish the week</button></div>`);
     await nextWeek();
     busy = false;
 }

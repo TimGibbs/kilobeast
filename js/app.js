@@ -549,14 +549,18 @@ const DO = {
     } },
 };
 function help() { return tell('How to play', `<p><b>Get about.</b> Your creature lives on the <b>Ranch</b>, where you spend its weeks. The <b>Town</b> has the shop, the trainer, the hatchery and the archive. Cups are held in the <b>Arena</b>.</p><p><b>Raise.</b> Each week you pick one thing: a drill, rest, exploring or fight school. A visit to the trainer takes two. After training you see what each stat gained or lost, and where it stands now. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Learn.</b> The trainer teaches new moves. You will hear when your beast seems ready for one, and if it is not, the trainer can say what to work on. Some moves grow out of another, once it has used that one enough in cups and spars. A few carry it closer or farther away, often to where the next one works.</p><p><b>Equip.</b> A beast has two loadouts, on its Beast page. Each can hold a quick and a big move for every distance, and you choose which one it starts a bout with. When you are driving, switch with the button or the up arrow. On its own, a beast switches by itself.</p><p><b>Distance.</b> Four boxes show a move's range, and some moves have more than one. They go from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On a move, the burst ${POWER} is its power, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs. The blade ${CRITICAL} is how often a hit is critical, which does a lot more damage. Some moves also have a falling bolt ${SAP}: they sap that much charge from the foe. The hit buttons in a bout count both creatures' stats in the chance.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts live in the archive in town, and two can be merged at the hatchery. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Shop.</b> A visit takes no time, and what you buy goes to your stores. Look in every month: there is one special, and some things are only there for a season.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. Some types will not come out of their files at first. Open one and it will tell you what it wants.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The game only hints at how much things do. The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, up switches loadout, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
-let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
+/* ---------- bouts ---------- */
+let bout = null, speed = 1, acc = 0, fightEnd = null, lastCtl = '';
+// The choices being held down, by finger or key, oldest first. A quick tap on a hit is remembered for a moment too.
+const held = new Map();
+let tapped = null;
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
-    return new Promise(res => { bout = new K.Bout(S.beast, foe, { control }); speed = 1; acc = -1.2; holding = {}; lastCtl = ''; fightEnd = res; body.dataset.view = 'fight'; $('fight').hidden = false; $('feed').textContent = control === 'full' ? '' : K.CONTROL_TEXT[control]; Stage.startBout(bout, foe, rank); Stage.tick(0); Stage.snapCam(); drawControls(); drawBars(); sfx.cry(foe); });
+    return new Promise(res => { bout = new K.Bout(S.beast, foe, { control }); speed = 1; acc = -1.2; held.clear(); tapped = null; lastCtl = ''; fightEnd = res; body.dataset.view = 'fight'; $('fight').hidden = false; $('feed').textContent = control === 'full' ? '' : K.CONTROL_TEXT[control]; Stage.startBout(bout, foe, rank); Stage.tick(0); Stage.snapCam(); drawControls(); drawBars(); sfx.cry(foe); });
 }
 function drawBars() {
     const [a, b] = bout.f, bar = (f, r) => `<div class="bar ${r}"><div><span>${esc(f.m.name)}</span><span>${f.hp}</span></div><i><b style="width:${f.hp / f.max * 100}%"></b></i><i class="c"><b style="width:${f.charge}%"></b></i></div>`;
-    $('bars').innerHTML = bar(a, '') + `<div class="t">${Math.max(0, Math.ceil(K.BOUT - bout.t))}</div>` + bar(b, 'r') + distance(bout.band);
+    $('bars').innerHTML = bar(a, '') + `<div class="t">${Math.max(0, Math.ceil(K.BOUT - bout.t))}</div>` + bar(b, 'r') + distance(bout.gap);
 }
 // On a button for hits: the distances where it has one, and where it is standing.
 const reach = (f, s) => range(f.slots.flatMap((sl, i) => sl[s] ? [i] : []), bout.band);
@@ -564,15 +568,15 @@ const speeds = () => `<div class="under">${bout.control === 'full' ? '<span clas
 function drawControls() {
     if (!bout)
         return;
-    const f = bout.f[0], band = bout.band, [q, b] = f.slots[band], m = bout.mask(f);
+    const f = bout.f[0], band = bout.band, [q, b] = f.slots[band], m = bout.mask(f), wall = bout.cornered(f) ? '<small>Wall behind</small>' : '';
     let html;
     if (bout.control === 'full') {
         const at = (t, a, n) => `<button data-hold="${a}" style="background:var(--${K.ACTIONS[a]})" ${t && f.charge >= t.cost ? '' : 'disabled'} class="${bout.input === a ? 'on' : ''}">${t ? t.name : n}${t ? odds(Math.round(bout.hitChance(f, t)), t.cost, t.step) : ''}${reach(f, a - 4)}</button>`;
-        html = `<div class="pad"><button data-hold="1" style="background:var(--retreat)">Back off</button><button data-hold="0" style="background:var(--advance)">Move in</button><button data-hold="3" style="background:var(--cover)">Cover up</button>${at(q, 4, 'Quick hit')}${at(b, 5, 'Big hit')}</div>${bout.differ(f) ? `<div class="under"><button data-swap ${bout.canSwap(f) ? '' : 'disabled'}>Switch to loadout ${2 - f.kit}</button></div>` : ''}`;
+        html = `<div class="pad"><button data-hold="1" style="background:var(--retreat)">Back off${wall}</button><button data-hold="0" style="background:var(--advance)">Move in</button><button data-hold="3" style="background:var(--cover)">Cover up</button>${at(q, 4, 'Quick hit')}${at(b, 5, 'Big hit')}</div>${bout.differ(f) ? `<div class="under"><button data-swap ${bout.canSwap(f) ? '' : 'disabled'}>Switch to loadout ${2 - f.kit}</button></div>` : ''}`;
     }
     else {
         const p = K.odds(f.m.w, bout.cell(f), f.T, m);
-        html = `<div class="think" aria-label="What it is thinking">${p.map((v, i) => `<span style="width:${v * 100}%;background:var(--${K.ACTIONS[i]})">${v > .17 ? K.ACTION_TEXT[K.ACTIONS[i]] : ''}</span>`).join('')}</div>` + (bout.control === 'calls' ? `<div class="pad calls">${K.ACTIONS.map((a, i) => `<button data-call="${i}" style="background:var(--${a})" ${bout.calls ? '' : 'disabled'}>${K.ACTION_TEXT[a]}${i > 3 ? reach(f, i - 4) : ''}</button>`).join('')}</div>` : '');
+        html = `<div class="think" aria-label="What it is thinking">${p.map((v, i) => `<span style="width:${v * 100}%;background:var(--${K.ACTIONS[i]})">${v > .17 ? K.ACTION_TEXT[K.ACTIONS[i]] : ''}</span>`).join('')}</div>` + (bout.control === 'calls' ? `<div class="pad calls">${K.ACTIONS.map((a, i) => `<button data-call="${i}" style="background:var(--${a})" ${bout.calls ? '' : 'disabled'}>${K.ACTION_TEXT[a]}${i > 3 ? reach(f, i - 4) : i === 1 ? wall : ''}</button>`).join('')}</div>` : '');
         html += `<div class="under">${bout.control === 'calls' ? `${bout.calls} call${bout.calls === 1 ? '' : 's'} left. ` : ''}</div>`;
     }
     html += speeds();
@@ -591,6 +595,14 @@ function drawControls() {
     }
 }
 let uiT = 0;
+// What the player wants now. A hit goes first, if it can be thrown. Otherwise it is whatever was pressed last and is still
+// held, so a hit that cannot be thrown never stops the creature from walking.
+function wanted(o) {
+    if (tapped && o.t > tapped.until)
+        tapped = null;
+    const can = o.mask(o.f[0]), l = [...held.values()].reverse();
+    return [...tapped ? [tapped.a] : [], ...l].find(a => a > 3 && can[a]) ?? l.find(a => a < 4) ?? null;
+}
 function stepFight(dt) {
     if (!bout)
         return;
@@ -599,11 +611,12 @@ function stepFight(dt) {
         let n = 0;
         while (acc >= K.DT && !bout.over && n++ < 12) {
             acc -= K.DT;
-            if (bout.control === 'full' && (bout.input === null || bout.input < 4)) {
-                const h = holding;
-                bout.input = h.q ? 4 : h.b ? 5 : h.c ? 3 : h.l ? 1 : h.r ? 0 : null;
-            }
+            if (bout.control === 'full')
+                bout.input = wanted(bout);
+            const hit = (bout.input ?? 0) > 3;
             bout.step();
+            if (hit && bout.input === null)
+                tapped = null;
         }
     }
     for (const e of bout.events.splice(0)) {
@@ -1096,33 +1109,32 @@ const swap = () => { if (bout?.control === 'full' && bout.swap(bout.f[0])) {
     sfx.tap();
     drawControls();
 } };
-const HK = { 0: 'r', 1: 'l', 3: 'c', 4: 'q', 5: 'b' }, KEYS = { ArrowLeft: 'l', ArrowRight: 'r', ArrowDown: 'c', a: 'l', d: 'r', s: 'c', z: 'q', x: 'b', j: 'q', k: 'b' };
-const press = (k, on) => { holding[k] = on; if (on && bout && bout.control === 'full' && (k === 'q' || k === 'b')) {
-    bout.input = k === 'q' ? 4 : 5;
-    setTimeout(() => { if (bout && bout.input !== null && bout.input >= 4 && !holding[k])
-        bout.input = null; }, 260);
-} };
+const KEYS = { ArrowLeft: 1, ArrowRight: 0, ArrowDown: 3, a: 1, d: 0, s: 3, z: 4, x: 5, j: 4, k: 5 };
+// Each finger and key is followed on its own, so that lifting one does not let go of the others.
+const press = (by, a) => { held.delete(by); held.set(by, a); if (a > 3 && bout?.control === 'full')
+    tapped = { a, until: bout.t + .26 }; };
 $('controls').addEventListener('pointerdown', e => { const t = e.target.closest('[data-hold]'); if (t && !t.disabled) {
     e.preventDefault();
-    press(HK[t.dataset.hold], true);
+    $('controls').setPointerCapture(e.pointerId);
+    press(e.pointerId, +t.dataset.hold);
 } });
-for (const ev of ['pointerup', 'pointercancel', 'blur'])
-    addEventListener(ev, () => { holding = {}; if (bout && bout.input !== null && bout.input >= 4 && ev === 'blur')
-        bout.input = null; });
+for (const ev of ['pointerup', 'pointercancel'])
+    addEventListener(ev, e => held.delete(e.pointerId));
+addEventListener('blur', () => { held.clear(); tapped = null; });
 addEventListener('keydown', e => { if (e.key === 'Enter' && modalDone && e.target.tagName === 'INPUT') {
     $('card').querySelector('[data-ok]').click();
     return;
-} const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (bout && k) {
+} const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (bout && k !== undefined) {
     e.preventDefault();
     if (!e.repeat)
-        press(k, true);
+        press(k + e.key.toLowerCase(), k);
 } if (bout && ['ArrowUp', 'w', 'W'].includes(e.key)) {
     e.preventDefault();
     if (!e.repeat)
         swap();
 } });
-addEventListener('keyup', e => { const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k)
-    press(k, false); });
+addEventListener('keyup', e => { const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key]; if (k !== undefined)
+    held.delete(k + e.key.toLowerCase()); });
 let drag = 0;
 addEventListener('dragenter', e => { e.preventDefault(); drag++; body.classList.add('dragging'); });
 addEventListener('dragleave', () => { if (--drag <= 0)

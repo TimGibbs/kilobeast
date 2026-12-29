@@ -167,7 +167,7 @@ const noDrills = (b, k) => { const { name } = K.BUILDINGS[k], { cost } = K.nextL
 // When the builder can next be asked, and what they will want to see.
 const calls = (s) => { const v = K.nextVisit(s.week); return `The builder next calls in ${v.month}, ${v.weeks} week${v.weeks === 1 ? '' : 's'} from now`; };
 const builderSays = (s) => ({
-    open: `<b>The builder is here until the end of ${K.MONTHS[K.monthOf(s.week)]}.</b> They have time for one job.`, done: `<b>The builder has done this visit's job.</b> ${calls(s)}.`,
+    open: `<b>The builder is here until the end of ${K.MONTHS[K.monthOf(s.week)]}.</b> ${K.offers(s).length ? 'They have time for one job.' : K.BUILDING_KEYS.some(k => K.nextLevel(s, k)) ? 'They have nothing to offer yet. They want to see you reach a higher rank first.' : 'They looked around, and there is nothing left to improve.'}`, done: `<b>The builder has done this visit's job.</b> ${calls(s)}.`,
     passing: `<b>The builder drove past without stopping.</b> They only call on ranches that have won a cup or an exam lately. ${calls(s)}.`,
     away: `<b>${calls(s)}.</b> ${K.inForm(s) ? 'Keep winning, and they will stop here.' : `They only stop at ranches that have won a cup or an exam lately.`} They take one job each visit.`,
 })[K.builder(s)];
@@ -223,13 +223,16 @@ const PAGES = {
     ranch: () => ranchPage(S),
 };
 // The same page is open from the title screen, so that a keeper can make room before opening the next file.
+// It shows what has been built. What could be built next is for the builder to say when they call, and the wiki has the full list.
 function ranchPage(s) {
-    const plot = (k) => {
-        const B = K.BUILDINGS[k], n = K.levelOf(s.ranch, k), next = K.nextLevel(s, k), low = !!next && s.best < next.rank, all = B.levels.length;
-        return `<div class="plot"><div><b>${B.name}</b> <span class="pips" role="img" aria-label="Level ${n} of ${all}">${B.levels.map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span><p class="fine">${n ? `${B.does(n)}.` : B.text}</p>${next ? `<p class="fine"><b>${n ? 'Next' : 'Build it'}:</b> ${B.does(n + 1).replace(/^[A-Z](?=[a-z ])/, c => c.toLowerCase())}.${low ? ` You need a higher rank first.` : ''}</p>` : ''}</div>${next && !K.offers(s).includes(k) ? `<span class="fine">${money(next.cost)}</span>` : next ? `<button class="btn" data-do="build:${k}" ${K.canBuild(s, k) ? '' : 'disabled'} aria-label="${n ? 'Improve' : 'Build'} the ${B.name.toLowerCase()} for ${money(next.cost)}">${money(next.cost)}</button>` : '<span class="fine">Finished</span>'}</div>`;
+    const level = (k, n) => K.BUILDINGS[k].levels.length > 1 && n ? ` <span class="fine">Level ${n}</span>` : '', built = K.BUILDING_KEYS.filter(k => K.levelOf(s.ranch, k)), offers = K.offers(s);
+    const plot = (k) => { const B = K.BUILDINGS[k], n = K.levelOf(s.ranch, k); return `<div class="plot" data-built="${k}"><div><b>${B.name}</b>${level(k, n)}<p class="fine">${B.does(n)}.</p></div></div>`; };
+    const offer = (k) => {
+        const B = K.BUILDINGS[k], n = K.levelOf(s.ranch, k), cost = money(K.nextLevel(s, k).cost);
+        return `<div class="plot"><div><b>${B.name}</b>${level(k, n && n + 1)}<p class="fine">${n ? '' : `${B.text} `}${B.does(n + 1)}.</p></div><button class="btn" data-do="build:${k}" ${K.canBuild(s, k) ? '' : 'disabled'} aria-label="${n ? 'Improve' : 'Build'} the ${B.name.toLowerCase()} for ${cost}">${cost}</button></div>`;
     };
-    return `<div><h3>Buildings</h3><p class="fine">They stay when a creature retires, and help every one that comes after it. Building does not take a week. You have ${money(s.cash)}.</p></div><p class="tip" id="builder">${builderSays(s)}</p>${K.BUILDING_KEYS.filter(k => !K.FACILITIES.includes(k)).map(plot).join('')}
-    <div><h3>Facilities</h3><p class="fine">A few types cannot do drills without one.</p></div>${K.FACILITIES.map(plot).join('')}
+    return `<p class="tip" id="builder">${builderSays(s)}</p>${offers.length ? `<div><h3>The builder's offers</h3><p class="fine">Building does not take a week. You have ${money(s.cash)}.</p></div>${offers.map(offer).join('')}` : ''}
+    <div><h3>What you have built</h3><p class="fine">${built.length ? 'It all stays when a creature retires, and helps every one that comes after it.' : 'Nothing yet, apart from the barn. The builder brings ideas when they call, so have some money put by.'}${offers.length ? '' : ` You have ${money(s.cash)}.`}</p></div>${built.map(plot).join('')}
     <div><h3>Types you can hatch</h3><p class="fine">Earn the locked ones and they will come out of their files. The best rank you have reached is ${K.RANKS[s.best]}. Your barn has room for ${K.SIZES[K.roomIn(s.ranch)].toLowerCase()} creatures and anything smaller.</p></div>${typeList(s)}`;
 }
 // Every type that lives in ordinary files. The locked ones show only a shadow, and what it takes.

@@ -3,7 +3,7 @@ import * as K from '../rules/index.js';
 import * as cupRules from '../rules/cup.js';
 import * as CupView from '../shared/cup-view.js';
 import { esc } from '../shared/cup-view.js';
-import { AIM, CHARGE, odds, stepText } from '../shared/icons.js';
+import { AIM, CHARGE, POWER, moveStats, moveText, odds, stepText } from '../shared/icons.js';
 import { distance, range } from '../shared/range.js';
 import { Stage } from '../shared/scene.js';
 const Cup = { ...cupRules }; // a copy, so that a browser test can set up a rare result
@@ -126,9 +126,9 @@ const loadouts = (b) => `<div class="acts" role="group" aria-label="Loadout" dat
     const l = K.loadout(b, i), on = i === (b.chosen || 0), at = (s) => range(l.flatMap((x, d) => x[s] ? [d] : []));
     return act(`loadout:${i}.${esc(b.id)}`, `Loadout ${i + 1}`, `<span class="reach">Quick ${at(0)}</span><span class="reach">Big ${at(1)}</span><span class="${on ? 'up' : ''}">${on ? 'Starts with this' : 'Tap to start with this'}</span>`, false, '', `aria-pressed="${on}"`);
 }).join('')}</div>`;
-// The chosen loadout, with a list of the moves it knows for every spot.
+// The chosen loadout. Every spot shows its move and what that move does from there, and opens a list of the others that fit.
 function loadoutEditor(b) {
-    const now = K.loadoutsOf(b)[b.chosen || 0], spot = (s) => { const l = K.movesFor(b, s), name = `${s % 2 ? 'Big' : 'Quick'} move, ${K.BANDS[s >> 1].toLowerCase()} range`; return `<select id="spot${s}" data-spot="${s}" aria-label="${name}" ${l.length ? '' : 'disabled'}><option value="">${l.length ? 'Empty' : 'None known'}</option>${l.map(i => `<option value="${i}" ${now[s] === i ? 'selected' : ''}>${K.techOf(b, i).name}</option>`).join('')}</select>`; };
+    const now = K.loadoutsOf(b)[b.chosen || 0], spot = (s) => { const any = K.movesFor(b, s).length, i = now[s], t = i === null ? null : K.techOf(b, i, s >> 1); return `<button class="spot" id="spot${s}" data-do="spot:${s}" aria-label="${s % 2 ? 'Big' : 'Quick'} move, ${K.BANDS[s >> 1].toLowerCase()} range: ${t ? `${t.name}, ${moveText(Math.round(t.pow), t.hit, t.cost)}` : any ? 'empty' : 'none known'}" ${any ? '' : 'disabled'}>${t ? `<b>${t.name}</b>${numbers(t)}` : `<span class="none">${any ? 'Empty' : 'None known'}</span>`}</button>`; };
     return `<div class="loadout"><span></span><b>Quick</b><b>Big</b>${K.BANDS.map((_, d) => range(d) + spot(d * 2) + spot(d * 2 + 1)).join('')}</div>`;
 }
 /* ---------- ranch panel ---------- */
@@ -173,8 +173,10 @@ const builderSays = (s) => ({
 })[K.builder(s)];
 const wanting = (s, k) => { const n = K.nextLevel(s, k); return `It costs ${money(n.cost)}${s.best < n.rank ? `, and the builder wants to see you reach a higher rank first` : ''}. ${K.builder(s) === 'open' ? '' : `${calls(s)}${K.inForm(s) ? '' : ', if you have won a cup or an exam lately'}.`}`.trim(); };
 const act = (d, name, text, off, cls = '', extra = '') => `<button class="act ${cls}" data-do="${d}" ${off ? 'disabled' : ''} ${extra}><b>${name}</b>${text}</button>`;
-// What a move is like, in a few words. Used for the moves it knows and the ones the trainer could teach.
-const moveIs = (t) => `<span>${range(t.bands)} ${[`${t.slot === 'q' ? 'Quick' : 'Big'}`, t.kind === 'F' ? 'Force' : 'Logic', K.TAG_TEXT[t.tag], stepText(t.step)].filter(Boolean).join(', ')}</span>`;
+const MOVE_KEY = `<p class="fine">${POWER} is power, ${AIM} is the chance to hit and ${CHARGE} is the charge it costs, all before stats.</p>`;
+const numbers = (t) => moveStats(Math.round(t.pow), t.hit, t.cost);
+// What a move is like, with its numbers from the nearest distance it works at, or from `at`. Used for the moves it knows and the ones the trainer could teach.
+const moveIs = (b, t, at = Math.min(...t.bands)) => `${numbers(K.techOf(b, t.i, at))}<span>${range(t.bands)} ${[`${t.slot === 'q' ? 'Quick' : 'Big'}`, t.kind === 'F' ? 'Force' : 'Logic', K.TAG_TEXT[t.tag], stepText(t.step)].filter(Boolean).join(', ')}</span>`;
 // The game only says that something is there to learn. What, and why not yet, is for the trainer to say, and the wiki has the numbers.
 const ready = (b) => K.readyFor(b).length ? `<span class="up">${esc(b.name)} seems ready to pick up something new</span>` : `<span>Ask what ${esc(b.name)} should work on</span>`;
 const PAGES = {
@@ -205,10 +207,10 @@ const PAGES = {
         const F = K.FAMILIES[b.fam], X = K.STRAINS[b.strain], N = K.NATURES[b.nature], using = K.loadoutsOf(b), here = b.chosen || 0, sub = K.subOf(b), pure = K.isPure(b);
         const move = (t) => {
             const on = using[here].includes(t.i), where = using.flatMap((l, k) => l.includes(t.i) ? [k + 1] : []);
-            return act('equip:' + t.i, t.name, moveIs(t) + `<span class="${on ? 'up' : ''}">${where.length === using.length ? 'In both loadouts' : `${where.length ? `In loadout ${where[0]}` : 'Known'}${on ? '' : `. Tap to put it in loadout ${here + 1}`}`}</span>`, false, '', `aria-pressed="${on}"`);
+            return act('equip:' + t.i, t.name, moveIs(b, t) + `<span class="${on ? 'up' : ''}">${where.length === using.length ? 'In both loadouts' : `${where.length ? `In loadout ${where[0]}` : 'Known'}${on ? '' : `. Tap to put it in loadout ${here + 1}`}`}</span>`, false, '', `aria-pressed="${on}"`);
         };
         return `<div><h3>${K.kindName(b)}</h3><p>Type ${F.name}: ${F.blurb.toLowerCase().replace(/\.$/, '').split('. ')[0]}. ${pure ? 'No subtype, so it starts calmer and grows true to type.' : `Subtype ${K.subName(sub)}: ${K.THEMES[sub] ? K.THEMES[sub].blurb.toLowerCase().replace(/\.$/, '') : K.FAMILIES[sub].blurb.toLowerCase().split('. ')[0].replace(/\.$/, '')}.`}</p></div><p class="fine">${b.parents ? 'Merged from' : 'Found in'} ${esc(b.file)}. ${X.name} strain. Generation ${b.gen}. ${N[0]}: ${N[1]}. ${count(b.wins, 'win')}, ${b.losses} lost, ${b.draws ? `${b.draws} drawn, ` : ''}${count(b.cups, 'cup')}.</p><div><h3>Stats</h3><p class="fine">The letter is how fast it grows, from A down to E. Most of that comes from its type, and the rest from its subtype.</p></div>${statRows(b, Math.max(260, ...Object.values(b.stats)), null, true)}
-    <div><h3>Loadouts</h3><p class="fine">Each one has room for a quick and a big move at every distance. A move with more than one box filled can go in each of those distances. Pick one to change it and to start bouts with it. Both go into the arena, and it can switch between them there.</p></div>${loadouts(b)}${loadoutEditor(b)}
+    <div><h3>Loadouts</h3><p class="fine">Each one has room for a quick and a big move at every distance. A move with more than one box filled can go in each of those distances. Pick one to change it and to start bouts with it. Both go into the arena, and it can switch between them there.</p></div>${loadouts(b)}<p class="fine">Tap a move to compare it with the others that fit there.</p>${MOVE_KEY}${loadoutEditor(b)}
     <div><h3>Techniques</h3><p class="fine">The moves it knows. It learns new ones from the trainer, and some grow out of a move it has used a lot.</p></div>
     <div class="acts">${b.techs.map(i => move(K.techOf(b, i))).join('')}${act('trainer', 'Visit the trainer', ready(b))}</div>
     <div class="row"><button class="btn" data-do="share">Save as a creature file</button><button class="btn alt" data-do="retire">Move to the archive</button></div><p class="fine">Send the file to a friend, or enter it in a <a href="../kilobeast-tournament/" target="_blank" rel="noopener">tournament</a>. ${esc(b.name)} stays here too.</p>`;
@@ -354,7 +356,7 @@ const DO = {
         const b = S.beast, n = esc(b.name), can = K.readyFor(b), cost = K.studyCost(S.ranch), poor = S.cash < cost;
         if (!can.length)
             return tell(...trainerSays(b), 'Go back');
-        const v = await ask(`<h2>${n} is ready to learn</h2><p>The trainer watches ${n} for a while. “${can.length > 1 ? 'I could show it one of these.' : 'There is something I could show it.'}”</p><p class="fine">It takes ${K.STUDY_WEEKS} weeks and costs ${money(cost)}. ${poor ? `You only have ${money(S.cash)}.` : `You have ${money(S.cash)}.`}${K.cupWeek(S.week) || K.cupWeek(S.week + 1) ? ` ${n} would miss ${K.cupWeek(S.week) ? "this week's cup" : 'the cup next week'}.` : ''}</p><div class="acts">${can.map(t => { const from = K.before(b, t.i); return `<button class="act" data-ok="${t.i}" ${poor ? 'disabled' : ''}><b>${t.name}</b>${moveIs(t)}${from === null ? '' : `<span>Grows out of ${K.techOf(b, from).name}</span>`}</button>`; }).join('')}</div><div class="row"><button class="btn alt" data-ok="">Not now</button></div>`);
+        const v = await ask(`<h2>${n} is ready to learn</h2><p>The trainer watches ${n} for a while. “${can.length > 1 ? 'I could show it one of these.' : 'There is something I could show it.'}”</p><p class="fine">It takes ${K.STUDY_WEEKS} weeks and costs ${money(cost)}. ${poor ? `You only have ${money(S.cash)}.` : `You have ${money(S.cash)}.`}${K.cupWeek(S.week) || K.cupWeek(S.week + 1) ? ` ${n} would miss ${K.cupWeek(S.week) ? "this week's cup" : 'the cup next week'}.` : ''}</p>${MOVE_KEY}<div class="acts list">${can.map(t => { const from = K.before(b, t.i); return `<button class="act" data-ok="${t.i}" ${poor ? 'disabled' : ''}><b>${t.name}</b>${moveIs(b, t)}${from === null ? '' : `<span>Grows out of ${K.techOf(b, from).name}</span>`}</button>`; }).join('')}</div><div class="row"><button class="btn alt" data-ok="">Not now</button></div>`);
         if (v)
             await DO.study(v);
     },
@@ -386,6 +388,17 @@ const DO = {
             K.setMove(b, k, s, t.i);
         save();
         draw();
+    },
+    async spot(v) {
+        const b = S.beast, k = b.chosen || 0, s = +v, now = K.loadoutsOf(b)[k][s], pick = (ok, on, inside) => `<button class="act" data-ok="${ok}" aria-pressed="${on}">${inside}</button>`;
+        const to = await ask(`<h2>${s % 2 ? 'Big' : 'Quick'} move, ${K.BANDS[s >> 1].toLowerCase()} range ${range(s >> 1)}</h2>${MOVE_KEY}<div class="acts list">${K.movesFor(b, s).map(i => { const t = K.techOf(b, i); return pick(`${i}`, i === now, `<b>${t.name}</b>${moveIs(b, t, s >> 1)}`); }).join('')}${pick('empty', now === null, '<b>Leave it empty</b><span>It will not try this hit from here</span>')}</div><div class="row"><button class="btn alt" data-ok="">Go back</button></div>`);
+        if (to) {
+            if (!K.setMove(b, k, s, to === 'empty' ? null : +to))
+                toast('A loadout needs at least one move.');
+            save();
+            draw();
+        }
+        $('spot' + s).focus();
     },
     loadout(v) {
         const [i, id] = v.split('.'), b = [S.beast, ...S.archive].find(x => x?.id === id);
@@ -430,7 +443,7 @@ const DO = {
         drawTitle();
     } },
 };
-function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, exploring or fight school. A visit to the trainer takes two. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Learn.</b> The trainer teaches new moves. You will hear when your beast seems ready for one, and if it is not, the trainer can say what to work on. Some moves grow out of another, once it has used that one enough in cups and spars. A few carry it closer or farther away, often to where the next one works.</p><p><b>Equip.</b> A beast has two loadouts, on its Beast page. Each can hold a quick and a big move for every distance, and you choose which one it starts a bout with. When you are driving, switch with the button or the up arrow. On its own, a beast switches by itself.</p><p><b>Distance.</b> Four boxes show a move's range, and some moves have more than one. They go from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On its button, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. The Ranch tab shows which types are still locked, and what each one wants.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The game only hints at how much things do. The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, up switches loadout, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
+function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, exploring or fight school. A visit to the trainer takes two. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Learn.</b> The trainer teaches new moves. You will hear when your beast seems ready for one, and if it is not, the trainer can say what to work on. Some moves grow out of another, once it has used that one enough in cups and spars. A few carry it closer or farther away, often to where the next one works.</p><p><b>Equip.</b> A beast has two loadouts, on its Beast page. Each can hold a quick and a big move for every distance, and you choose which one it starts a bout with. When you are driving, switch with the button or the up arrow. On its own, a beast switches by itself.</p><p><b>Distance.</b> Four boxes show a move's range, and some moves have more than one. They go from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On a move, the burst ${POWER} is its power, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs. The hit buttons in a bout count both creatures' stats in the chance.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. The Ranch tab shows which types are still locked, and what each one wants.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The game only hints at how much things do. The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, up switches loadout, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
 let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
@@ -963,14 +976,6 @@ addEventListener('change', e => {
     const t = e.target;
     if (t.id === 'partner')
         partner = t.value;
-    if (t.dataset.spot) {
-        const b = S.beast;
-        if (!K.setMove(b, b.chosen || 0, +t.dataset.spot, t.value === '' ? null : +t.value))
-            toast('A loadout needs at least one move.');
-        save();
-        draw();
-        $(t.id).focus();
-    }
     if (t.id === 'filePick' && t.files[0])
         fromFile(t.files[0], bringOnly);
 });

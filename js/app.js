@@ -3,14 +3,23 @@ import * as K from '../rules/index.js';
 import * as cupRules from '../rules/cup.js';
 import * as CupView from '../shared/cup-view.js';
 import { esc } from '../shared/cup-view.js';
-import { AIM, CHARGE, CRITICAL, POWER, SAP, moveStats, moveText, odds, stepText } from '../shared/icons.js';
+import { AIM, ARENA, BACK, CHARGE, CRITICAL, POWER, RANCH, SAP, TOWN, moveStats, moveText, odds, stepText } from '../shared/icons.js';
 import { distance, range } from '../shared/range.js';
 import { Stage } from '../shared/scene.js';
 const Cup = { ...cupRules }; // a copy, so that a browser test can set up a rare result
 const $ = (id) => document.getElementById(id), body = document.body;
 const money = (n) => n.toLocaleString('en-GB') + ' cr', wait = (ms) => new Promise(r => setTimeout(r, ms));
+// The game is split into places, and each place into pages. The first page of a place is the one its tab opens, and the others are reached from there.
+const PLACES = {
+    ranch: { name: 'Ranch', icon: RANCH, pages: ['home', 'drills', 'school', 'beast', 'stores', 'buildings'] },
+    town: { name: 'Town', icon: TOWN, pages: ['town', 'shop', 'trainer', 'hatchery', 'archive'] },
+    arena: { name: 'Arena', icon: ARENA, pages: ['cups'] },
+};
+const PLACE_KEYS = Object.keys(PLACES), placeOf = (t) => PLACE_KEYS.find(p => PLACES[p].pages.includes(t)), frontOf = (p) => PLACES[p].pages[0];
+const TITLES = { drills: 'Drills', school: 'Fight school', beast: 'Beast', stores: 'Stores', buildings: 'Buildings', shop: 'Shop', trainer: 'Trainer', hatchery: 'Hatchery', archive: 'Archive' };
+const NEEDS_BEAST = ['drills', 'school', 'beast']; // the rest can be visited while the pasture is empty
 // S is the game being played, and null on a title screen with no game. Code that only runs during a game says S!
-let S = null, tab = 'week', fresh = [], busy = false, muted = false, partner = 'random';
+let S = null, tab = 'home', fresh = [], busy = false, muted = false, partner = 'random';
 /* ---------- saving: this browser at once, the player's private store when available ---------- */
 const KEY = 'kilobeast-save-1';
 let cloud = null, cloudReady = false, cloudTimer;
@@ -155,19 +164,36 @@ function advice() {
     return [`Next cup in ${nextCup() - S.week} week${nextCup() - S.week === 1 ? '' : 's'}${K.examWeek(nextCup()) ? ', and it is an exam for the next rank' : ''}. Look at who is entering before you plan.`, 0];
 }
 function draw() {
-    if (!S || !S.beast)
+    if (!S)
         return;
     Stage.setRanch(S.ranch, S.champion);
-    const b = S.beast, st = K.stage(b), m = Math.floor((S.week - 1) / 4), mo = 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec'.split(',')[m % 12];
+    const b = S.beast, m = Math.floor((S.week - 1) / 4), mo = 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec'.split(',')[m % 12];
+    if (!b && NEEDS_BEAST.includes(tab))
+        tab = 'home';
+    const place = placeOf(tab), title = TITLES[tab];
+    Stage.visit(place, tab, b?.rank);
     $('when').textContent = `${mo}, week ${(S.week - 1) % 4 + 1}, year ${Math.floor(m / 12) + 1}`;
     $('cash').textContent = money(S.cash);
     $('mute').textContent = muted ? 'Sound off' : 'Sound on';
-    $('strip').innerHTML = `<div class="who"><h2>${esc(b.name)}</h2><span class="stamp">Rank ${rankOf(b)}</span><span>${st.name}, ${Math.max(0, b.left)} weeks left</span></div><div class="gauges">${gauge('Fatigue', b.fatigue, b.fatigue > 55)}${gauge('Stress', b.stress, b.stress > 45)}${gauge('Bond', b.bond)}${gauge('Composure', b.composure)}</div>`;
-    $('tabs').innerHTML = [['week', 'This week'], ['school', 'Fight school'], ['cups', 'Cups'], ['beast', 'Beast'], ['stores', 'Stores'], ['ranch', 'Ranch']].map(([k, n]) => `<button data-tab="${k}" aria-current="${tab === k}">${n}</button>`).join('');
+    $('strip').hidden = !b || place === 'town';
+    if (b)
+        $('strip').innerHTML = `<div class="who"><h2>${esc(b.name)}</h2><span class="stamp">Rank ${rankOf(b)}</span><span>${K.stage(b).name}, ${Math.max(0, b.left)} weeks left</span></div><div class="gauges">${gauge('Fatigue', b.fatigue, b.fatigue > 55)}${gauge('Stress', b.stress, b.stress > 45)}${gauge('Bond', b.bond)}${gauge('Composure', b.composure)}</div>`;
+    $('tabs').innerHTML = PLACE_KEYS.map(p => `<button data-tab="${frontOf(p)}" aria-current="${p === place}">${PLACES[p].icon} ${PLACES[p].name}${p === 'arena' && b && K.cupWeek(S.week) ? '<i class="dot"></i><span class="sr">, cup week</span>' : ''}</button>`).join('');
+    $('crumb').hidden = !title;
+    $('crumb').innerHTML = title ? `<button data-tab="${frontOf(place)}" aria-label="Back to the ${place}">${BACK} Back</button><h2>${title}</h2>` : '';
     const top = $('page').dataset.tab === tab ? $('page').scrollTop : 0;
     $('page').dataset.tab = tab;
     $('page').innerHTML = PAGES[tab](b);
     $('page').scrollTop = top;
+}
+// A week is acted out on the ranch, so nobody can leave before it is over.
+function visit(t) {
+    if (busy && placeOf(t) !== placeOf(tab))
+        return toast('One moment. The week is not over yet.');
+    sfx.tap();
+    tab = t;
+    draw();
+    (document.querySelector('#crumb button') || document.querySelector('#tabs [aria-current=true]')).focus({ preventScroll: true });
 }
 const noDrills = (b, k) => { const { name } = K.BUILDINGS[k], { cost } = K.nextLevel(S, k), on = K.offers(S).includes(k); return `<p class="tip warn">${K.FAMILIES[b.fam].name}s need a ${name.toLowerCase()} for drills. Until there is one, ${esc(b.name)} can still rest, explore, study, go to fight school and enter cups.${on ? '' : ` ${wanting(S, k)}`}</p>${on ? `<button class="btn" data-do="build:${k}" ${K.canBuild(S, k) ? '' : 'disabled'}>Build the ${name.toLowerCase()} for ${money(cost)}</button>` : ''}`; };
 // When the builder can next be asked, and what they will want to see.
@@ -178,30 +204,47 @@ const builderSays = (s) => ({
     away: `<b>${calls(s)}.</b> ${K.inForm(s) ? 'Keep winning, and they will stop here.' : `They only stop at ranches that have won a cup or an exam lately.`} They take one job each visit.`,
 })[K.builder(s)];
 const wanting = (s, k) => { const n = K.nextLevel(s, k); return `It costs ${money(n.cost)}${s.best < n.rank ? `, and the builder wants to see you reach a higher rank first` : ''}. ${K.builder(s) === 'open' ? '' : `${calls(s)}${K.inForm(s) ? '' : ', if you have won a cup or an exam lately'}.`}`.trim(); };
+const door = (t, name, text, cls = '') => `<button class="act ${cls}" data-tab="${t}"><b>${name}</b>${text}</button>`; // to another page
 const act = (d, name, text, off, cls = '', extra = '') => `<button class="act ${cls}" data-do="${d}" ${off ? 'disabled' : ''} ${extra}><b>${name}</b>${text}</button>`;
 const MOVE_KEY = `<p class="fine">${POWER} is power, ${AIM} is the chance to hit and ${CHARGE} is the charge it costs, all before stats. ${CRITICAL} is how often a hit is critical, and ${SAP} is the charge it saps from the foe.</p>`;
 // What a move is like, with its numbers from the nearest distance it works at, or from `at`. Used for the moves it knows and the ones the trainer could teach.
 const moveIs = (b, t, at = Math.min(...t.bands)) => `${moveStats(K.techOf(b, t.i, at))}<span>${range(t.bands)} ${[`${t.slot === 'q' ? 'Quick' : 'Big'}`, t.kind === 'F' ? 'Force' : 'Logic', K.TAG_TEXT[t.tag], stepText(t.step)].filter(Boolean).join(', ')}</span>`;
 // The game only says that something is there to learn. What, and why not yet, is for the trainer to say, and the wiki has the numbers.
 const ready = (b) => K.readyFor(b).length ? `<span class="up">${esc(b.name)} seems ready to pick up something new</span>` : `<span>Ask what ${esc(b.name)} should work on</span>`;
+// What should not be missed on the pages where a player might stay for weeks: a cup, or a creature that needs a rest.
+const tip = (always) => { const [t, w] = advice(), cup = K.cupWeek(S.week); return `${always || w || cup ? `<p class="tip${w ? ' warn' : ''}">${t}</p>` : ''}${cup ? '<button class="btn" data-tab="cups">Go to the arena</button>' : ''}`; };
+const restAct = () => act('rest', 'Rest', '<span>Clears a lot of fatigue, and some stress</span>');
+// The pages in NEEDS_BEAST are only drawn when there is one. The others must look for themselves.
 const PAGES = {
-    week(b) {
-        const [t, w] = advice(), sl = K.slackChance(b), cup = K.cupWeek(S.week), needs = K.missing(S.ranch, b), rare = K.rareChance(S), dr = (h) => K.DRILLS.filter(d => !!d.heavy === h).map(d => act('drill:' + d.id, d.name, `<span>${gains(K.drillPreview(b, d))}</span>`, !!needs)).join('');
-        return `<p class="tip${w ? ' warn' : ''}">${t}</p>${cup ? `<button class="btn" data-do="cup">Enter the ${K.examWeek(S.week) ? 'rank exam' : 'open cup'}</button>` : ''}
-    <div class="acts">${act('rest', 'Rest', '<span>Clears a lot of fatigue, and some stress</span>')}${act('explore', 'Explore', `<span>A little tiring, but it clears its head. ${rare >= 1 ? 'It has caught the scent of something special' : rare >= .4 ? 'It feels due a rare find' : rare ? 'It might find something rare' : 'Money and supplies'}</span>`)}${act('trainer', 'Visit the trainer', ready(b))}${act('shop', 'Visit the shop', shopSign(S))}</div>
+    home() {
+        const b = S.beast, keep = `${door('stores', 'Stores', '<span>Food, and the items you own</span>')}${door('buildings', 'Buildings', K.offers(S).length ? '<span class="up">The builder is here</span>' : '<span>What you have built, and the builder</span>', b ? 'wide' : '')}`;
+        if (!b)
+            return `<p class="tip">The pasture is empty, and no weeks go by until somebody moves in.</p><button class="btn" data-tab="hatchery">Go to the hatchery</button><div class="acts">${keep}</div>`;
+        const rare = K.rareChance(S);
+        return `${tip(true)}<h3>This week</h3>
+    <div class="acts">${door('drills', 'Drills', '<span>Build up its stats</span>')}${door('school', 'Fight school', '<span>Teach it how to fight</span>')}${restAct()}${act('explore', 'Explore', `<span>${rare >= 1 ? 'It has caught the scent of something special' : rare >= .4 ? 'It feels due a rare find' : rare ? 'A little tiring. It might find something rare' : 'A little tiring. Money and supplies'}</span>`)}${K.readyFor(b).length ? door('trainer', 'Visit the trainer', ready(b), 'wide') : ''}</div>
+    <h3>Any time</h3><div class="acts">${door('beast', 'Beast', '<span>Stats, moves and loadouts</span>')}${keep}</div>`;
+    },
+    drills(b) {
+        const sl = K.slackChance(b), needs = K.missing(S.ranch, b), dr = (h) => K.DRILLS.filter(d => !!d.heavy === h).map(d => act('drill:' + d.id, d.name, `<span>${gains(K.drillPreview(b, d))}</span>`, !!needs)).join('');
+        return `${tip()}
     ${needs ? noDrills(b, needs) : ''}
     <div><h3>Light drills</h3><p class="fine">A little tiring.${sl >= .25 ? ' It is in no mood to work.' : sl ? ' It might slack off.' : ''}</p></div><div class="acts">${dr(false)}</div>
-    <div><h3>Heavy drills</h3><p class="fine">Tiring and stressful. Bigger gains, but one stat slips.</p></div><div class="acts">${dr(true)}</div>`;
+    <div><h3>Heavy drills</h3><p class="fine">Tiring and stressful. Bigger gains, but one stat slips.</p></div><div class="acts">${dr(true)}</div>
+    <div><h3>Need a break?</h3></div><div class="acts">${restAct()}</div>`;
     },
     school(b) {
         const arch = S.archive.map((a, i) => `<option value="${i}" ${+partner === i ? 'selected' : ''}>${esc(a.name)}, retired at rank ${rankOf(a)}</option>`).join('');
-        return `<p>${K.CONTROL[Math.min(5, b.rank)] === 'full' ? 'You still drive in cups, but not from rank C.' : K.CONTROL_TEXT[K.CONTROL[b.rank]]} This chart is what ${esc(b.name)} would do on its own. Higher composure makes it stick to the plan.</p>${mindChart(b, fresh)}
+        return `${tip()}<p>${K.CONTROL[Math.min(5, b.rank)] === 'full' ? 'You still drive in cups, but not from rank C.' : K.CONTROL_TEXT[K.CONTROL[b.rank]]} This chart is what ${esc(b.name)} would do on its own. Higher composure makes it stick to the plan.</p>${mindChart(b, fresh)}
     <div><h3>Spar</h3><p class="fine">Takes a week. It comes out steadier, and a little sharper all round.</p></div>
     <label class="fine">Sparring partner<select id="partner"><option value="random">Someone at your rank</option><option value="cup" ${partner === 'cup' ? 'selected' : ''}>A stand-in for your next cup rival</option>${arch}</select></label>
     <div class="acts">${act('spar:drive', 'You drive', '<span>It copies the choices you make</span>')}${act('spar:watch', 'It drives', '<span>Watch, then praise or correct it</span>')}</div>
     <div><h3>Lessons</h3><p class="fine">Quick to teach, light on fatigue. They shift a whole habit at once.</p></div><div class="acts">${K.LESSONS.map(l => act('lesson:' + l.id, l.name, `<span>${l.text}</span>`)).join('')}</div>`;
     },
-    cups(b) {
+    cups() {
+        const b = S.beast;
+        if (!b)
+            return '<p class="tip">You need a creature to enter a cup. Cups wait until somebody has moved in.</p><button class="btn" data-tab="hatchery">Go to the hatchery</button>';
         const w = nextCup(), c = cupFor(w), here = w === S.week, max = Math.max(...K.STATS.map(k => Math.max(b.stats[k], ...c.foes.map(f => f.stats[k]))));
         return `<h2>${c.exam ? 'Rank ' + rankOf(b) + ' exam' : 'Rank ' + rankOf(b) + ' open cup'}</h2>${c.exam ? '' : `<p><b>${K.CUPS[c.format].name}.</b> ${K.CUPS[c.format].text}</p>`}<p>${c.exam ? (b.rank === 5 ? 'Win all three bouts to become root champion.' : `Win all three bouts to reach rank ${K.RANKS[b.rank + 1]}.`) : `Second place, or any two wins, earns ${money(Math.round(K.PRIZE[b.rank] * K.RUNNER_UP))}.`} First prize ${money(K.PRIZE[b.rank])}. ${K.CONTROL_TEXT[K.CONTROL[b.rank]]}</p>
     ${here ? '<button class="btn" data-do="cup">Enter now</button>' : `<p class="tip">Starts in ${w - S.week} week${w - S.week === 1 ? '' : 's'}. A cup is tiring, so arrive rested.</p>`}
@@ -217,21 +260,47 @@ const PAGES = {
         return `<div><h3>${K.kindName(b)}</h3><p>Type ${F.name}: ${F.blurb.toLowerCase().replace(/\.$/, '').split('. ')[0]}. ${pure ? 'No subtype, so it starts calmer and grows true to type.' : `Subtype ${K.subName(sub)}: ${K.THEMES[sub] ? K.THEMES[sub].blurb.toLowerCase().replace(/\.$/, '') : K.FAMILIES[sub].blurb.toLowerCase().split('. ')[0].replace(/\.$/, '')}.`}</p></div><p class="fine">${b.parents ? 'Merged from' : 'Found in'} ${esc(b.file)}. ${X.name} strain. Generation ${b.gen}. ${N[0]}: ${N[1]}. ${count(b.wins, 'win')}, ${b.losses} lost, ${b.draws ? `${b.draws} drawn, ` : ''}${count(b.cups, 'cup')}.</p><div><h3>Stats</h3><p class="fine">The letter is how fast it grows, from A down to E. Most of that comes from its type, and the rest from its subtype.</p></div>${statRows(b, Math.max(260, ...Object.values(b.stats)), null, true)}
     <div><h3>Loadouts</h3><p class="fine">Each one has room for a quick and a big move at every distance. A move with more than one box filled can go in each of those distances. Pick one to change it and to start bouts with it. Both go into the arena, and it can switch between them there.</p></div>${loadouts(b)}<p class="fine">Tap a move to compare it with the others that fit there.</p>${MOVE_KEY}${loadoutEditor(b)}
     <div><h3>Techniques</h3><p class="fine">The moves it knows. It learns new ones from the trainer, and some grow out of a move it has used a lot.</p></div>
-    <div class="acts">${b.techs.map(i => move(K.techOf(b, i))).join('')}${act('trainer', 'Visit the trainer', ready(b))}</div>
+    <div class="acts">${b.techs.map(i => move(K.techOf(b, i))).join('')}${door('trainer', 'Visit the trainer', ready(b))}</div>
     <div class="row"><button class="btn" data-do="share">Save as a creature file</button><button class="btn alt" data-do="retire">Move to the archive</button></div><p class="fine">Send the file to a friend, or enter it in a <a href="../kilobeast-tournament/" target="_blank" rel="noopener">tournament</a>. ${esc(b.name)} stays here too.</p>`;
     },
-    stores(b) {
-        const mine = K.ITEM_KEYS.filter(k => S.items[k]), extras = K.EXTRA_KEYS.filter(k => K.extrasOf(S, k)); // only what there is. The shop shows the rest
+    stores() {
+        const b = S.beast, mine = K.ITEM_KEYS.filter(k => S.items[k]), extras = K.EXTRA_KEYS.filter(k => K.extrasOf(S, k)); // only what there is. The shop shows the rest
         return `<div><h3>Monthly food</h3><p class="fine">Served in the first week of every month.</p></div><div class="acts">${Object.entries(K.FOODS).map(([k, f]) => act('food:' + k, f.name, `<span>${f.text} ${money(f.cost)}</span>`, false, '', `aria-pressed="${S.food === k}"`)).join('')}</div>
-    <div><h3>Items</h3><p class="fine">You can use one a week.${S.itemUsed ? ' Already used this week.' : ''}</p></div>${mine.length ? mine.map(k => { const it = K.ITEMS[k]; return `<div class="ware"><div><b>${it.name}</b><p class="fine">${it.text}. You have ${S.items[k]}.</p></div><button class="btn" data-do="use:${k}" aria-label="Use ${it.name.toLowerCase()}" ${S.itemUsed || (it.max && (b.tapes || 0) >= it.max) ? 'disabled' : ''}>Use</button></div>`; }).join('') : '<p>None left. The shop has more.</p>'}
-    <button class="btn alt" data-do="shop">Visit the shop</button>
-    ${extras.length ? `<div><h3>For merging</h3><p class="fine">Add one when you merge two archived beasts.</p></div>${extras.map(k => { const x = K.EXTRAS[k]; return `<div class="ware extra"><div><b>${x.name}</b><p class="fine">${x.text}.</p></div><span class="fine">You have ${K.extrasOf(S, k)}</span></div>`; }).join('')}` : ''}
-    <h3>Archive</h3>${S.archive.length ? S.archive.map(a => `<div class="kept"><img alt="" src="${Stage.portrait(a)}"><div><b>${esc(a.name)}</b><p class="fine">${K.kindName(a)}, rank ${rankOf(a)}, generation ${a.gen}${a.guest ? `. Visiting${a.keeper ? ' from ' + esc(a.keeper) : ''}` : ''}</p></div><button class="btn alt" data-do="${a.guest ? 'sendHome' : 'share'}:${esc(a.id)}" aria-label="${a.guest ? 'Send home' : 'Save the file of'} ${esc(a.name)}">${a.guest ? 'Send home' : 'Save file'}</button></div>`).join('') + '<p class="fine">When this beast retires you can merge two from the archive.</p>' : '<p>Empty. Retired beasts live here. They can spar with later ones, and two can be merged into a new beast that keeps some of their stats and instincts.</p>'}
+    <div><h3>Items</h3><p class="fine">${b ? 'You can use one a week.' : 'They keep until you have a creature to use them on.'}${S.itemUsed ? ' Already used this week.' : ''}</p></div>${mine.length ? mine.map(k => { const it = K.ITEMS[k]; return `<div class="ware"><div><b>${it.name}</b><p class="fine">${it.text}. You have ${S.items[k]}.</p></div><button class="btn" data-do="use:${k}" aria-label="Use ${it.name.toLowerCase()}" ${!b || S.itemUsed || (it.max && (b.tapes || 0) >= it.max) ? 'disabled' : ''}>Use</button></div>`; }).join('') : '<p>None left. The shop has more.</p>'}
+    <button class="btn alt" data-tab="shop">Visit the shop</button>
+    ${extras.length ? `<div><h3>For merging</h3><p class="fine">Add one when you merge two archived beasts.</p></div>${extras.map(k => { const x = K.EXTRAS[k]; return `<div class="ware extra"><div><b>${x.name}</b><p class="fine">${x.text}.</p></div><span class="fine">You have ${K.extrasOf(S, k)}</span></div>`; }).join('')}` : ''}`;
+    },
+    buildings: () => ranchPage(S),
+    town() {
+        const b = S.beast, n = S.archive.length;
+        return `<div class="acts">${door('shop', 'Shop', shopSign(S))}${door('trainer', 'Trainer', b ? ready(b) : '<span>Teaches new moves</span>')}${door('hatchery', 'Hatchery', b ? '<span>Where creatures come out of files</span>' : '<span class="up">Find out who lives in a file</span>')}${door('archive', 'Archive', `<span>${n ? `${count(n, 'creature')} living here` : 'Where retired creatures live'}</span>`)}</div><p class="fine">Looking around takes no time.</p>`;
+    },
+    shop: () => shopPage(S),
+    trainer() {
+        const b = S.beast, face = (says) => `<div class="foe" style="border:0;padding:0"><img alt="" src="${Stage.portrait(TRAINER)}"><div>${says}</div></div>`;
+        if (!b)
+            return `${face('<p>“Nobody with you today? Come back when there is somebody to teach.”</p>')}<button class="btn" data-tab="hatchery">Go to the hatchery</button>`;
+        const n = esc(b.name), can = K.readyFor(b), cost = K.studyCost(S.ranch), poor = S.cash < cost;
+        if (!can.length) {
+            const [title, text] = trainerSays(b);
+            return `${face(`<h3>${title}</h3><p>The trainer watches ${n} for a while.</p>`)}${text}`;
+        }
+        return `${face(`<h3>${n} is ready to learn</h3><p>“${can.length > 1 ? 'I could show it one of these.' : 'There is something I could show it.'}”</p>`)}<p>It takes ${K.STUDY_WEEKS} weeks and costs ${money(cost)}. ${poor ? `You only have ${money(S.cash)}.` : `You have ${money(S.cash)}.`}${K.cupWeek(S.week) || K.cupWeek(S.week + 1) ? ` ${n} would miss ${K.cupWeek(S.week) ? "this week's cup" : 'the cup next week'}.` : ''}</p>${MOVE_KEY}<div class="acts list">${can.map(t => { const from = K.before(b, t.i); return act(`study:${t.i}`, t.name, `${moveIs(b, t)}${from === null ? '' : `<span>Grows out of ${K.techOf(b, from).name}</span>`}`, poor); }).join('')}</div>`;
+    },
+    hatchery() {
+        const b = S.beast, few = S.archive.length < 2;
+        return `${b ? `<p class="tip">${esc(b.name)} has the pasture for now. Somebody new can move in once it retires to the archive.</p>` : '<p>Something is living in your files. Open one and find out what.</p>'}
+    <button class="btn" data-do="pick" ${b ? 'disabled' : ''}>Open a file</button>
+    <div class="acts">${act('note', 'Write a note', '<span>Something will live in it</span>', !!b)}${act('stray', 'Find me a stray', '<span>Somebody without a file to go to</span>', !!b)}${act('mergeUi', 'Merge two from the archive', `<span>${few ? 'You need two in the archive first' : 'The new one takes after both'}</span>`, !!b || few, 'wide')}</div>
+    <p class="fine">Files are read on this device and never uploaded.</p>`;
+    },
+    archive() {
+        const l = S.archive;
+        return `<p>Retired creatures live here. They can spar with later ones, and two can be merged into a new one that keeps some of their stats and instincts.</p>${l.length ? l.map(a => `<div class="kept"><img alt="" src="${Stage.portrait(a)}"><div><b>${esc(a.name)}</b><p class="fine">${K.kindName(a)}, rank ${rankOf(a)}, generation ${a.gen}${a.guest ? `. Visiting${a.keeper ? ' from ' + esc(a.keeper) : ''}` : ''}</p></div><button class="btn alt" data-do="${a.guest ? 'sendHome' : 'share'}:${esc(a.id)}" aria-label="${a.guest ? 'Send home' : 'Save the file of'} ${esc(a.name)}">${a.guest ? 'Send home' : 'Save file'}</button></div>`).join('') : '<p class="tip">Nobody has moved in yet.</p>'}${l.length > 1 ? `<p class="fine">${S.beast ? `Once ${esc(S.beast.name)} retires, you can merge two at the hatchery.` : 'You can merge two at the hatchery.'}</p>` : ''}
     <div class="row"><button class="btn alt" data-do="bring">Bring in a creature file</button></div>`;
     },
-    ranch: () => ranchPage(S),
 };
-// The same page is open from the title screen, so that a keeper can make room before opening the next file.
+// It can be read while the pasture is empty, so that a keeper can make room before opening the next file.
 // It shows what has been built. What could be built next is for the builder to say when they call, and the wiki has the full list.
 function ranchPage(s) {
     const level = (k, n) => K.BUILDINGS[k].levels.length > 1 && n ? ` <span class="fine">Level ${n}</span>` : '', built = K.BUILDING_KEYS.filter(k => K.levelOf(s.ranch, k)), offers = K.offers(s);
@@ -269,12 +338,8 @@ async function meetBuilder() {
     const v = await ask(`<h2>The builder is here</h2><p>They have heard about your win. They will take one job, any time before the end of ${K.MONTHS[K.monthOf(s.week)]}, and then not come back until ${K.nextVisit(s.week).month}.</p><p>${pay ? `You have ${money(s.cash)}, enough for ${pay} of their ${count(can.length, 'offer')}.` : `You have ${money(s.cash)}, which is not enough for any of their ${count(can.length, 'offer')} yet.`}</p><div class="row"><button class="btn" data-ok="1">See the offers</button><button class="btn alt" data-ok="">Not now</button></div>`);
     if (!v)
         return;
-    if (s.beast) {
-        tab = 'ranch';
-        draw();
-    }
-    else
-        void DO.types();
+    tab = 'buildings';
+    draw();
 }
 // Says so when something new has been earned. Safe to call at any quiet moment.
 async function announce() {
@@ -285,8 +350,7 @@ async function announce() {
     if (!news.length)
         return;
     save();
-    if (S.beast)
-        draw();
+    draw();
     sfx.win();
     await tell(news.length > 1 ? 'New types unlocked' : `${K.FAMILIES[news[0]].name} unlocked`, news.map(k => `<div class="foe" style="border:0;padding:0">${face(k, true)}<div><b>${K.FAMILIES[k].name}</b><p>${K.FAMILIES[k].blurb}</p><p class="fine">Lives in ${K.FAMILIES[k].from}.</p></div></div>`).join('') + `<p>${S.beast ? 'When your pasture is next free, open' : 'Open'} one of those files, and it will come out.</p>`);
 }
@@ -294,13 +358,13 @@ const statRows = (b, max, avg, letters) => `<div style="display:grid;gap:6px">${
 /* ---------- the shop ---------- */
 // Visiting takes no time, so a visit can come before any week. The sign outside says what is worth a look.
 const goods = (o) => 'item' in o ? K.ITEMS[o.item] : K.EXTRAS[o.extra], owned = (s, o) => 'item' in o ? s.items[o.item] || 0 : K.extrasOf(s, o.extra);
-const shopSign = (s) => `<span>Takes no time. ${K.specialLeft(s) ? `This month's special: ${goods(K.special(s)).name.toLowerCase()}` : `${K.seasonOf(s.week)} stock is in`}</span>`;
-const KEEPER = K.newBeast({ fam: 'pixmoth', sub: 'dogear', strain: 'crisp', seed: 12 });
+const shopSign = (s) => `<span>${K.specialLeft(s) ? `This month's special: ${goods(K.special(s)).name.toLowerCase()}` : `${K.seasonOf(s.week)} stock is in`}</span>`;
+const TRAINER = K.newBeast({ fam: 'subwoof', sub: 'subwoof', strain: 'crisp', seed: 4 }), KEEPER = K.newBeast({ fam: 'pixmoth', sub: 'dogear', strain: 'crisp', seed: 12 });
 function shopPage(s) {
     const o = K.special(s), left = K.specialLeft(s), month = K.MONTHS[K.monthOf(s.week)], news = K.rumour(s), x = news && K.EXTRAS[news];
     const ware = (o, k, off = false) => { const it = goods(o), n = owned(s, o); return `<div class="ware"><div><b>${it.name}</b><p class="fine">${it.text}.${'extra' in o ? ' For a merge.' : ''}${n ? ` You have ${n}.` : ''}</p></div>${off ? '<span class="fine">Sold</span>' : `<button class="btn" data-do="buy:${k}" ${s.cash < o.cost ? 'disabled' : ''} aria-label="Buy ${it.name.toLowerCase()} for ${money(o.cost)}${o.was ? `, down from ${money(o.was)}` : ''}">${o.was ? `<s>${o.was}</s> ` : ''}${money(o.cost)}</button>`}</div>`; };
     const shelf = (l) => l.map(k => ware({ item: k, cost: K.ITEMS[k].cost }, k)).join('');
-    return `<div class="awning"></div><div class="foe" style="border:0;padding:0"><img alt="" src="${Stage.portrait(KEEPER)}"><div><h2>The shop</h2><p>“Come in, come in. Mind the cables.”</p><p>You have <b>${money(s.cash)}</b>.</p></div></div>
+    return `<div class="awning"></div><div class="foe" style="border:0;padding:0"><img alt="" src="${Stage.portrait(KEEPER)}"><div><p>“Come in, come in. Mind the cables.”</p><p>You have <b>${money(s.cash)}</b>.</p></div></div>
     <div class="special"><h3>${month} special</h3>${ware(o, 'special', !left)}<p class="fine">${left ? `Only one, and only until the end of ${month}.` : 'There will be another next month.'}</p></div>
     <div><h3>For ${K.seasonOf(s.week).toLowerCase()}</h3><p class="fine">Gone when the season is over.</p></div>${shelf(K.inShop(s.week))}
     <h3>Always here</h3>${shelf(K.EVERYDAY)}
@@ -344,7 +408,7 @@ function trainerSays(b) {
     const n = esc(b.name), { practise: t, train } = K.nextStep(b), idle = t && !K.loadoutsOf(b).some(l => l.includes(t.i));
     if (!t && !train)
         return ['Nothing left to teach', `<p>“${n} knows everything I do. Now it is up to the two of you.”</p>`];
-    return ['Nothing new just yet', `<p>The trainer watches ${n} for a while.</p>${t ? `<p>“${t.name} is coming along, but it still has to think about it. Once it stops thinking, something will grow out of it.”</p><p class="fine">${idle ? `${t.name} is not in a loadout, so it never gets used. Put it in one, then` : `Use ${t.name} more in cups and spars, then`} come back.</p>` : ''}${train ? `<p>“${t ? 'And with' : 'With'} more ${K.STAT_INFO[train][0]}, there is something ${t ? 'else ' : ''}I could show it.”</p>` : ''}`];
+    return ['Nothing new just yet', `${t ? `<p>“${t.name} is coming along, but it still has to think about it. Once it stops thinking, something will grow out of it.”</p><p class="fine">${idle ? `${t.name} is not in a loadout, so it never gets used. Put it in one, then` : `Use ${t.name} more in cups and spars, then`} come back.</p>` : ''}${train ? `<p>“${t ? 'And with' : 'With'} more ${K.STAT_INFO[train][0]}, there is something ${t ? 'else ' : ''}I could show it.”</p>` : ''}`];
 }
 const wearNote = (x) => x ? ` It is overworked, and that ${x > 1 ? 'cut its life short' : 'shortened its life'}.` : '';
 // Acts out the week, then settles it. fn returns a line to show in passing, or a report to stop and read.
@@ -401,18 +465,8 @@ const DO = {
         body.classList.remove('busy');
     },
     lesson(id) { const name = K.LESSONS.find(l => l.id === id).name; return week(name, 'lesson', 2.1, () => { const b = S.beast, was = { ...b.stats }, a = favourites(b), r = K.doLesson(b, id, K.loadsAt(S.ranch)); fresh = changed(a, favourites(b)); sfx.good(); return [name, `Lesson learned.${wearNote(r.extra)}`, changes(b, was)]; }); },
-    async trainer() {
-        if (busy)
-            return;
-        const b = S.beast, n = esc(b.name), can = K.readyFor(b), cost = K.studyCost(S.ranch), poor = S.cash < cost;
-        if (!can.length)
-            return tell(...trainerSays(b), 'Go back');
-        const v = await ask(`<h2>${n} is ready to learn</h2><p>The trainer watches ${n} for a while. “${can.length > 1 ? 'I could show it one of these.' : 'There is something I could show it.'}”</p><p class="fine">It takes ${K.STUDY_WEEKS} weeks and costs ${money(cost)}. ${poor ? `You only have ${money(S.cash)}.` : `You have ${money(S.cash)}.`}${K.cupWeek(S.week) || K.cupWeek(S.week + 1) ? ` ${n} would miss ${K.cupWeek(S.week) ? "this week's cup" : 'the cup next week'}.` : ''}</p>${MOVE_KEY}<div class="acts list">${can.map(t => { const from = K.before(b, t.i); return `<button class="act" data-ok="${t.i}" ${poor ? 'disabled' : ''}><b>${t.name}</b>${moveIs(b, t)}${from === null ? '' : `<span>Grows out of ${K.techOf(b, from).name}</span>`}</button>`; }).join('')}</div><div class="row"><button class="btn alt" data-ok="">Not now</button></div>`);
-        if (v)
-            await DO.study(v);
-    },
     async study(i) { if (busy || !K.canStudy(S.beast, +i) || S.cash < K.studyCost(S.ranch))
-        return; busy = true; S.cash -= K.studyCost(S.ranch); await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}. ${r.set ? 'It is in both loadouts.' : 'Put it in a loadout on the Beast tab to use it.'}` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; },
+        return; busy = true; S.cash -= K.studyCost(S.ranch); tab = 'home'; draw(); await Stage.perform('study', 2.6); const r = K.doStudy(S.beast, +i); Stage.react('cheer', 1.4); sfx.good(); toast(`Learned ${K.techOf(S.beast, +i).name}. ${r.set ? 'It is in both loadouts.' : 'Put it in a loadout on its Beast page to use it.'}` + wearNote(r.extra)); await nextWeek(K.STUDY_WEEKS); busy = false; },
     build(k) {
         const s = S_();
         if (busy || !s || !K.build(s, k))
@@ -421,16 +475,9 @@ const DO = {
         save();
         sfx.good();
         toast(`${K.BUILDINGS[k].name}: ${K.BUILDINGS[k].does(K.levelOf(s.ranch, k)).replace(/^[A-Z](?=[a-z ])/, c => c.toLowerCase())}.`);
-        if (s.beast) {
-            draw();
-            Stage.showBuilding(k);
-        }
-        else {
-            Stage.setRanch(s.ranch, s.champion);
-            $('ranchPage').innerHTML = ranchPage(s);
-        }
+        draw();
+        Stage.showBuilding(k);
     },
-    types() { return tell('Your ranch', `<div id="ranchPage">${ranchPage(S_() || K.newGame())}</div>`, 'Go back'); },
     equip(i) {
         const b = S.beast, k = b.chosen || 0, t = K.techOf(b, +i), now = K.loadoutsOf(b)[k], open = K.spotsOf(t).filter(s => now[s] === null);
         if (now.includes(t.i))
@@ -458,7 +505,7 @@ const DO = {
         b.chosen = +i;
         if (!busy) {
             save();
-            if (S.beast && body.dataset.view === 'ranch')
+            if (body.dataset.view === 'play')
                 draw();
         }
         for (const e of document.querySelectorAll('[data-loadouts]'))
@@ -470,18 +517,15 @@ const DO = {
             }
     },
     food(k) { S.food = k; save(); draw(); },
-    shop() { if (busy)
-        return; return ask(`<div id="shop">${shopPage(S)}</div><div class="row"><button class="btn alt" data-ok="">Leave the shop</button></div>`); },
     buy(k) {
         if (busy || !K.buy(S, k))
             return;
         sfx.good();
         save();
-        draw();
-        $('shop').innerHTML = shopPage(S); // the shelves are drawn again, so find the way back to the same button
-        ($('shop').querySelector(`[data-do="buy:${k}"]:not(:disabled)`) || $('card').querySelector('[data-ok]')).focus({ preventScroll: true });
+        draw(); // the shelves are drawn again, so find the way back to the same button
+        ($('page').querySelector(`[data-do="buy:${k}"]:not(:disabled)`) || $('crumb').querySelector('button')).focus({ preventScroll: true });
     },
-    use(k) { const b = S.beast, it = K.ITEMS[k]; if (!S.items[k] || S.itemUsed || busy)
+    use(k) { const b = S.beast, it = K.ITEMS[k]; if (!b || !S.items[k] || S.itemUsed || busy)
         return; if (it.max) {
         if ((b.tapes || 0) >= it.max)
             return;
@@ -494,7 +538,7 @@ const DO = {
     async retire() { if (busy)
         return; const v = await ask(`<h2>Move ${esc(S.beast.name)} to the archive?</h2><p>It stops training and competing for good. It can still spar, and you can merge it with another archived beast.</p><div class="row"><button class="btn" data-ok="1">Archive it</button><button class="btn alt" data-ok="">Keep raising it</button></div>`); if (v)
         endLife(true); },
-    cup: runCup, spar: runSpar, pick() { bringOnly = false; $('filePick').value = ''; $('filePick').click(); }, bring() { bringOnly = true; $('filePick').value = ''; $('filePick').click(); }, share, sendHome, stray, note, cont() { S = readLocal(); enter(); }, mergeUi,
+    cup: runCup, spar: runSpar, pick() { bringOnly = false; $('filePick').value = ''; $('filePick').click(); }, bring() { bringOnly = true; $('filePick').value = ''; $('filePick').click(); }, share, sendHome, stray, note, cont() { S = readLocal(); tab = S?.beast ? 'home' : 'hatchery'; enter(); }, mergeUi,
     async fresh() { const v = await ask('<h2>Start over?</h2><p>Your archive, your buildings, your items and the types and subtypes you unlocked will all be gone.</p><div class="row"><button class="btn" data-ok="1">Start over</button><button class="btn alt" data-ok="">Go back</button></div>'); if (v) {
         S = null;
         try {
@@ -504,7 +548,7 @@ const DO = {
         drawTitle();
     } },
 };
-function help() { return tell('How to play', `<p><b>Raise.</b> Each week you pick one thing: a drill, rest, exploring or fight school. A visit to the trainer takes two. After training you see what each stat gained or lost, and where it stands now. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Learn.</b> The trainer teaches new moves. You will hear when your beast seems ready for one, and if it is not, the trainer can say what to work on. Some moves grow out of another, once it has used that one enough in cups and spars. A few carry it closer or farther away, often to where the next one works.</p><p><b>Equip.</b> A beast has two loadouts, on its Beast page. Each can hold a quick and a big move for every distance, and you choose which one it starts a bout with. When you are driving, switch with the button or the up arrow. On its own, a beast switches by itself.</p><p><b>Distance.</b> Four boxes show a move's range, and some moves have more than one. They go from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On a move, the burst ${POWER} is its power, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs. The blade ${CRITICAL} is how often a hit is critical, which does a lot more damage. Some moves also have a falling bolt ${SAP}: they sap that much charge from the foe. The hit buttons in a bout count both creatures' stats in the chance.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts can be merged. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Shop.</b> A visit takes no time, and what you buy goes to your stores. Look in every month: there is one special, and some things are only there for a season.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. Some types will not come out of their files at first. Open one and it will tell you what it wants.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The game only hints at how much things do. The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, up switches loadout, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
+function help() { return tell('How to play', `<p><b>Get about.</b> Your creature lives on the <b>Ranch</b>, where you spend its weeks. The <b>Town</b> has the shop, the trainer, the hatchery and the archive. Cups are held in the <b>Arena</b>.</p><p><b>Raise.</b> Each week you pick one thing: a drill, rest, exploring or fight school. A visit to the trainer takes two. After training you see what each stat gained or lost, and where it stands now. Fatigue and stress shorten its life, so rest before the bars turn red.</p><p><b>Teach.</b> In fight school you shape its instincts. Drive a spar and it copies you. Watch a spar and it takes praise and correction. Lessons shift a whole habit.</p><p><b>Learn.</b> The trainer teaches new moves. You will hear when your beast seems ready for one, and if it is not, the trainer can say what to work on. Some moves grow out of another, once it has used that one enough in cups and spars. A few carry it closer or farther away, often to where the next one works.</p><p><b>Equip.</b> A beast has two loadouts, on its Beast page. Each can hold a quick and a big move for every distance, and you choose which one it starts a bout with. When you are driving, switch with the button or the up arrow. On its own, a beast switches by itself.</p><p><b>Distance.</b> Four boxes show a move's range, and some moves have more than one. They go from touching ${range(0)} to far ${range(3)}. In a bout, the boxes under the clock show how far apart you are now. A hit only works when they match. On a move, the burst ${POWER} is its power, the target ${AIM} is the chance to hit and the bolt ${CHARGE} is the charge it costs. The blade ${CRITICAL} is how often a hit is critical, which does a lot more damage. Some moves also have a falling bolt ${SAP}: they sap that much charge from the foe. The hit buttons in a bout count both creatures' stats in the chance.</p><p><b>Compete.</b> A cup runs every fourth week, and every eighth week is an exam for the next rank. Open cups take turns: round robin, knockout, groups and a final, then Swiss. You drive at ranks E and D, get three calls at C, and nothing at B, A and S.</p><p><b>Pass it on.</b> Retired beasts live in the archive in town, and two can be merged at the hatchery. The new one inherits stats, a few techniques and instincts, and you choose its subtype. You can add an item too, and some items open new types and subtypes.</p><p><b>Explore.</b> A week of exploring brings back money, supplies or something rare for a merge. Other rare items are prizes in open cups.</p><p><b>Shop.</b> A visit takes no time, and what you buy goes to your stores. Look in every month: there is one special, and some things are only there for a season.</p><p><b>Grow.</b> The builder calls in ${K.VISITS.map(m => K.MONTHS[m]).join(' and ')}, if you have won a cup or an exam lately, and takes one job each time. Save your winnings for it. Buildings stay for every creature you raise. Large creatures need a bigger barn, and a few types need their own facility before they can do drills. Some types will not come out of their files at first. Open one and it will tell you what it wants.</p><p><b>Share.</b> Save a beast as a creature file from its Beast page. Friends can bring it into their archive, and anyone can host a tournament for creature files.</p><p><b>Type and subtype.</b> A beast's type comes from the kind of file. Its subtype is another creature or a theme. Together they set its starting stats, how fast each stat grows and which moves it can learn.</p><p>The game only hints at how much things do. The <a href="wiki/" target="_blank" rel="noopener">wiki</a> has every type, move and number in full.</p><p class="fine">In a bout: left and right arrows move, down covers, up switches loadout, Z is a quick hit, X is a big hit.</p>`, 'Got it'); }
 let bout = null, speed = 1, acc = 0, fightEnd = null, holding = {}, lastCtl = '';
 function floatText(i, t, cls) { const [x, y] = Stage.screenOf(i), b = document.createElement('b'); b.textContent = t; b.className = cls || ''; b.style.left = x + (Math.random() - .5) * 30 + 'px'; b.style.top = y + 'px'; $('floaters').append(b); setTimeout(() => b.remove(), 1000); }
 function fight(foe, control, rank) {
@@ -601,7 +645,7 @@ function stepFight(dt) {
     }
 }
 function finishFight(o) { if (bout !== o || !fightEnd)
-    return; const done = fightEnd; fightEnd = null; bout = null; Stage.endBout(); $('fight').hidden = true; body.dataset.view = 'ranch'; $('floaters').innerHTML = ''; done(o); }
+    return; const done = fightEnd; fightEnd = null; bout = null; Stage.endBout(); $('fight').hidden = true; body.dataset.view = 'play'; $('floaters').innerHTML = ''; done(o); }
 const vs = (f, line) => ask(`<div class="foe" style="border:0"><img alt="" src="${Stage.portrait(f)}"><div><h2>${esc(f.name)}</h2><p>${line}</p></div></div>${loadouts(S.beast)}<div class="row"><button class="btn" data-ok="1">Start the bout</button></div>`);
 // Every cup is shown on the same screen as the tournament page. The rivals' own matches are played out too, and only
 // yours are fought here. An exam is three set bouts, one a round.
@@ -676,6 +720,7 @@ async function runCup() {
     if (top)
         sfx.win();
     K.passWeek(b);
+    tab = 'home';
     draw();
     await cupScreen(`<section class="sheet"><h2>${t}</h2>${p}${cup.exam ? '' : CupView.winner(all[c.champion], 'The cup is won by')}<div class="row"><button class="btn" data-ok="1">Finish the week</button></div></section>${board(c.matches.length)}`);
     await nextWeek();
@@ -742,18 +787,18 @@ async function endLife(early) {
     S.beast = null;
     save();
     busy = false;
-    body.dataset.view = 'title';
-    drawTitle();
-    await announce();
+    tab = 'hatchery';
+    enter();
 }
 function drawTitle() {
+    Stage.visit('ranch');
     Stage.low = true;
     const home = S || readLocal();
     Stage.setRanch(home?.ranch || {}, home?.champion || 0);
     if (!(S && S.beast))
         Stage.setBeast(readLocal()?.beast || K.newBeast({ fam: K.pick(['subwoof', 'dogear', 'zipodillo', 'pixmoth', 'reeltail'], Math.random), strain: 'crisp', seed: Math.floor(Math.random() * 1e9) }));
-    const s = S || readLocal(), alive = s && s.beast, merge = s && !alive && s.archive.length > 1;
-    $('titleActions').innerHTML = (alive ? `<button class="btn" data-do="cont">Continue with ${esc(alive.name)}</button><button class="btn alt" data-do="fresh">Start over</button>` : `<button class="btn" data-do="pick">Open a file</button>${merge ? '<button class="btn" data-do="mergeUi">Merge two from the archive</button>' : ''}<button class="btn alt" data-do="stray">Find me a stray</button><button class="btn alt" data-do="note">Write a note</button><button class="btn alt" data-do="types">Your ranch</button>`);
+    const alive = home?.beast;
+    $('titleActions').innerHTML = home ? `<button class="btn" data-do="cont">${alive ? `Continue with ${esc(alive.name)}` : 'Back to town'}</button><button class="btn alt" data-do="fresh">Start over</button>` : '<button class="btn" data-do="pick">Open a file</button><button class="btn alt" data-do="stray">Find me a stray</button><button class="btn alt" data-do="note">Write a note</button>';
 }
 const ROOM = K.ARCHIVE_ROOM;
 let bringOnly = false;
@@ -810,10 +855,12 @@ async function welcome(b) {
     S.archive.push(b);
     save();
     sfx.cry(b);
-    if (S.beast && body.dataset.view === 'ranch')
+    if (body.dataset.view === 'play')
         draw();
-    else
-        drawTitle();
+    else {
+        tab = 'archive';
+        enter();
+    }
     await ask(`<div class="foe" style="border:0"><img alt="" src="${Stage.portrait(b)}"><div><h2>${esc(b.name)} is visiting</h2><p>${K.kindName(b)}, rank ${rankOf(b)}${b.keeper ? ', raised by ' + esc(b.keeper) : ''}.</p></div></div><p>It is in your archive now. Your creatures can spar with it, and it can be merged with another archived beast.</p><div class="row"><button class="btn" data-ok="1">Continue</button></div>`);
 }
 // Its type is still locked. The file is not used up: it hatches the same creature once the type opens.
@@ -914,6 +961,7 @@ async function hatch(b, subWhy, strainWhy) {
     S.food = S.food || 'mix';
     Stage.setRanch(S.ranch, S.champion);
     body.dataset.view = 'hatch';
+    Stage.visit('ranch');
     Stage.low = true;
     Stage.setBeast(b);
     Stage.react('cheer', 2.6);
@@ -928,13 +976,13 @@ async function hatch(b, subWhy, strainWhy) {
     const newType = K.openBy(S, b.fam), newSub = K.learnTheme(S, b);
     S.beast = b;
     S.cash = Math.max(S.cash, 500);
-    tab = 'week';
+    tab = 'home';
     fresh = [];
     const first = !S.seen.help;
     S.seen.help = 1;
     save();
     Stage.low = false;
-    body.dataset.view = 'ranch';
+    body.dataset.view = 'play';
     draw();
     if (first)
         await help();
@@ -978,8 +1026,8 @@ async function mergeUi() {
 }
 const count = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const S_ = () => S || readLocal();
-function enter() { if (!S || !S.beast)
-    return; S.food = S.food || 'mix'; Stage.low = false; Stage.setBeast(S.beast); body.dataset.view = 'ranch'; draw(); void announce(); }
+function enter() { if (!S)
+    return; S.food = S.food || 'mix'; Stage.low = false; Stage.setBeast(S.beast); body.dataset.view = 'play'; draw(); void announce(); }
 /* ---------- input ---------- */
 addEventListener('click', e => {
     const t = e.target.closest('button');
@@ -990,11 +1038,8 @@ addEventListener('click', e => {
         sfx.tap();
         return modalDone(d.ok === 'cancel' ? null : d.ok === 'merge' ? ['ma', 'mb', 'ms', 'mi'].map(id => $(id).value) : $(d.ok) && d.ok.length > 1 ? $(d.ok).value : d.ok);
     }
-    if (d.tab) {
-        tab = d.tab;
-        sfx.tap();
-        return draw();
-    }
+    if (d.tab)
+        return visit(d.tab);
     if (d.call) {
         bout && bout.call(+d.call);
         return;
@@ -1027,12 +1072,19 @@ addEventListener('click', e => {
         DO[f](a);
     }
 });
-$('stage').addEventListener('click', () => { if (busy)
-    Stage.skip();
-else if (S && S.beast && body.dataset.view === 'ranch') {
-    sfx.cry(S.beast);
-    Stage.react('cheer', .9);
-} });
+$('stage').addEventListener('click', e => {
+    if (busy)
+        return Stage.skip();
+    if (!S || body.dataset.view !== 'play')
+        return;
+    const door = tab === 'town' && Stage.doorAt(e.clientX, e.clientY);
+    if (door)
+        visit(door);
+    else if (S.beast) {
+        sfx.cry(S.beast);
+        Stage.react('cheer', .9);
+    }
+});
 addEventListener('change', e => {
     const t = e.target;
     if (t.id === 'partner')
@@ -1095,8 +1147,8 @@ catch (e) {
 drawTitle();
 openCloud();
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ in: !!(S && S.beast) }));
-const back = (data) => { const d = data; if (d && d.in && !S && readLocal()?.beast)
+hot?.snapshot?.(() => ({ in: body.dataset.view !== 'title' }));
+const back = (data) => { const d = data; if (d && d.in && !S && readLocal())
     DO.cont(); };
 hot?.ready ? hot.ready(back) : back(hot?.data);
 const Game = { get S() { return S; }, set S(v) { S = v; }, get bout() { return bout; }, draw, enter, save, set tab(t) { tab = t; } };
